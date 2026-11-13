@@ -132,6 +132,7 @@ class ReelBlockerService : AccessibilityService() {
                 onShortFormScroll(e)
             }
             scheduleEval(if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) 50 else 150)
+            scheduleCovers()
         } else if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (pkg in GUARDED_PACKAGES && settings.strictMode) guardSettings(pkg)
             if (pkg != packageName) scheduleEval(150)
@@ -150,9 +151,47 @@ class ReelBlockerService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private var evalPendingSince = 0L
+
+    /** Debounced, but never postponed for more than 400 ms, so constant scrolling can't starve it. */
     private fun scheduleEval(delayMs: Long) {
+        val now = System.currentTimeMillis()
+        if (evalPendingSince == 0L) evalPendingSince = now
+        if (now - evalPendingSince >= 400) return // already due soon; let it run
         main.removeCallbacks(evalRunnable)
-        main.postDelayed(evalRunnable, delayMs)
+        main.postDelayed(evalRunnable, delayMs.coerceAtMost(400 - (now - evalPendingSince)))
+    }
+
+    // ---- tab covers track the bar on their own fast path ----
+    private var lastCoverAt = 0L
+    private var coverPending = false
+    private val coverRunnable = Runnable { coverPending = false; refreshCovers() }
+    private val coverSettleRunnable = Runnable { refreshCovers() }
+
+    /**
+     * Throttled (not debounced): while YouTube/Instagram scroll and the nav bar moves, covers are
+     * repositioned at most every 40 ms, plus once more after things settle.
+     */
+    private fun scheduleCovers() {
+        val now = System.currentTimeMillis()
+        val wait = 40 - (now - lastCoverAt)
+        if (wait <= 0) {
+            main.removeCallbacks(coverRunnable); coverPending = false
+            refreshCovers()
+        } else if (!coverPending) {
+            coverPending = true
+            main.postDelayed(coverRunnable, wait)
+        }
+        main.removeCallbacks(coverSettleRunnable)
+        main.postDelayed(coverSettleRunnable, 300)
+    }
+
+    private fun refreshCovers() {
+        lastCoverAt = System.currentTimeMillis()
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString() ?: return
+        if (!detector.isTarget(pkg)) { overlays.hideCovers(); return }
+        updateTabCovers(root, Detection(pkg, last?.takeIf { it.pkg == pkg }?.type ?: ScreenType.OTHER_IN_APP))
     }
 
     /** A reel pager reports its item index; moving off the first item means "scrolled to the next one". */
@@ -167,6 +206,7 @@ class ReelBlockerService : AccessibilityService() {
     }
 
     private fun evaluate() {
+        evalPendingSince = 0L
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
         if (pkg == packageName) { overlays.hideCovers(); return } // our own app and overlays
