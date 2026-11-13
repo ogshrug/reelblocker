@@ -318,15 +318,7 @@ class ReelBlockerService : AccessibilityService() {
             if (buttonSized && r.top >= dm.heightPixels * 4 / 5) rects += r
         }
         ref.ids.forEach { id -> root.findAccessibilityNodeInfosByViewId("${det.pkg}:id/$id").forEach(::add) }
-        if (ref.descs.isNotEmpty() && rects.isEmpty()) {
-            val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
-            var seen = 0
-            while (queue.isNotEmpty() && seen++ < 1500) {
-                val n = queue.removeFirst()
-                if (n.contentDescription?.toString()?.trim()?.lowercase() in ref.descs) add(n)
-                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
-            }
-        }
+        if (rects.isEmpty()) ref.descs.forEach { d -> findByLabel(root, d).forEach(::add) }
         if (rects.isEmpty()) { overlays.hideCovers(); return }
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val key = "${det.pkg}:$night"
@@ -393,18 +385,27 @@ class ReelBlockerService : AccessibilityService() {
         for (id in esc.ids) {
             root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").firstOrNull()?.let { if (clickUp(it)) return true }
         }
-        if (esc.descs.isNotEmpty()) {
-            val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
-            var seen = 0
-            while (queue.isNotEmpty() && seen++ < 1500) {
-                val n = queue.removeFirst()
-                val d = n.contentDescription?.toString()?.trim()?.lowercase()
-                if (d != null && d in esc.descs && clickUp(n)) return true
-                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        val dm = resources.displayMetrics
+        for (d in esc.descs) {
+            // Only bottom-bar buttons: other nodes may share the "Home" label.
+            val tab = findByLabel(root, d).firstOrNull { n ->
+                val r = Rect().also { n.getBoundsInScreen(it) }
+                n.isVisibleToUser && r.top >= dm.heightPixels * 4 / 5
             }
+            if (clickUp(tab)) return true
         }
         return false
     }
+
+    /**
+     * Nodes whose content description or text is exactly [label] (case-insensitive). Uses the system's
+     * indexed search, which finds the bottom bar even under a huge feed where a manual walk would give up.
+     */
+    private fun findByLabel(root: AccessibilityNodeInfo, label: String): List<AccessibilityNodeInfo> =
+        root.findAccessibilityNodeInfosByText(label).filter { n ->
+            n.contentDescription?.toString()?.trim()?.equals(label, ignoreCase = true) == true ||
+                n.text?.toString()?.trim()?.equals(label, ignoreCase = true) == true
+        }
 
     private fun openChallenge() {
         startActivity(Intent(this, ChallengeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
