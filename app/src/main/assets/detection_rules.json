@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "targetPackages": ["com.instagram.android", "com.google.android.youtube"],
+  "rules": [
+    {
+      "type": "REELS",
+      "package": "com.instagram.android",
+      "tabSelectedIds": ["clips_tab"],
+      "tabSelectedDescs": ["reels"],
+      "anyIds": [
+        "clips_viewer_view_pager",
+        "clips_viewer_pager",
+        "clips_video_container",
+        "clips_item_overlay_container",
+        "clips_ufi_component",
+        "clips_media_component"
+      ]
+    },
+    {
+      "type": "SHORTS",
+      "package": "com.google.android.youtube",
+      "tabSelectedDescs": ["shorts"],
+      "anyIds": [
+        "reel_recycler",
+        "reel_player_page_container",
+        "reel_watch_player",
+        "reel_progress_bar",
+        "reel_time_bar"
+      ]
+    },
+    {
+      "type": "IG_EXPLORE",
+      "package": "com.instagram.android",
+      "tabSelectedIds": ["search_tab"],
+      "tabSelectedDescs": ["search and explore"],
+      "noneIds": ["action_bar_search_edit_text_focused", "recent_search_list", "search_results_list"]
+    },
+    {
+      "type": "IG_FEED",
+      "package": "com.instagram.android",
+      "tabSelectedIds": ["feed_tab"],
+      "tabSelectedDescs": ["home"]
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+package com.reelblocker
+
+import com.reelblocker.detect.DetectionRules
+import com.reelblocker.detect.Detector
+import com.reelblocker.detect.ScreenType
+import com.reelblocker.detect.UiNode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+private class N(
+    id: String? = null,
+    override val contentDesc: String? = null,
+    override val isSelected: Boolean = false,
+    val kids: List<N> = emptyList(),
+    pkg: String = "com.instagram.android",
+) : UiNode {
+    override val viewId = id?.let { "$pkg:id/$it" }
+    override val text: String? = null
+    override val childCount get() = kids.size
+    override fun child(i: Int): UiNode = kids[i]
+}
+
+class DetectorTest {
+    private val detector = Detector(DetectionRules.parse(File("src/main/assets/detection_rules.json").readText()))
+    private val ig = "com.instagram.android"
+    private val yt = "com.google.android.youtube"
+
+    private fun root(vararg kids: N, pkg: String = ig) = N("root", kids = kids.toList(), pkg = pkg)
+
+    private fun igTabs(selected: String) = N("tab_bar", kids = listOf(
+        N("feed_tab", "Home", selected == "feed_tab"),
+        N("search_tab", "Search and explore", selected == "search_tab"),
+        N("clips_tab", "Reels", selected == "clips_tab"),
+        N("direct_tab", "Messages", selected == "direct_tab"),
+    ))
+
+    @Test fun reelsTabIsReelsViaTab() {
+        val d = detector.classify(ig, root(N("clips_viewer_view_pager"), igTabs("clips_tab")))
+        assertEquals(ScreenType.REELS, d.type)
+        assertTrue(d.viaTab)
+    }
+
+    @Test fun sharedReelFromDmIsReelsNotViaTab() {
+        val d = detector.classify(ig, root(N("clips_viewer_view_pager"), N("clips_video_container")))
+        assertEquals(ScreenType.REELS, d.type)
+        assertFalse(d.viaTab)
+    }
+
+    @Test fun homeFeedExploreAndDms() {
+        assertEquals(ScreenType.IG_FEED, detector.classify(ig, root(igTabs("feed_tab"))).type)
+        assertEquals(ScreenType.OTHER_IN_APP, detector.classify(ig, root(igTabs("direct_tab"))).type)
+        assertEquals(ScreenType.IG_EXPLORE, detector.classify(ig, root(igTabs("search_tab"))).type)
+        assertEquals(ScreenType.OTHER_IN_APP, detector.classify(ig, root(igTabs("search_tab"), N("search_results_list"))).type)
+    }
+
+    @Test fun reelOpenedInsideFeedTabStillCountsAsReels() {
+        val d = detector.classify(ig, root(N("clips_viewer_view_pager"), igTabs("feed_tab")))
+        assertEquals(ScreenType.REELS, d.type)
+        assertFalse(d.viaTab)
+    }
+
+    @Test fun youtubeShortsByTabAndByPlayer() {
+        val tab = root(N("pivot_bar", pkg = yt, kids = listOf(
+            N(null, "Home", false, pkg = yt), N(null, "Shorts", true, pkg = yt))), pkg = yt)
+        assertEquals(ScreenType.SHORTS, detector.classify(yt, tab).type)
+        assertEquals(ScreenType.SHORTS, detector.classify(yt, root(N("reel_recycler", pkg = yt), pkg = yt)).type)
+        assertEquals(ScreenType.OTHER_IN_APP, detector.classify(yt, root(N("watch_player", pkg = yt), pkg = yt)).type)
+    }
+
+    @Test fun otherAppsAreOutside() {
+        assertEquals(ScreenType.OUTSIDE, detector.classify("com.whatsapp", N("clips_viewer_view_pager")).type)
+    }
+}

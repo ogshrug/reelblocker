@@ -1,0 +1,343 @@
+package com.reelblocker.service
+
+import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.reelblocker.challenge.ChallengeActivity
+import com.reelblocker.data.AppGraph
+import com.reelblocker.data.Settings
+import com.reelblocker.detect.Detection
+import com.reelblocker.detect.DetectionRules
+import com.reelblocker.detect.Detector
+import com.reelblocker.detect.ScreenType
+import com.reelblocker.detect.UiNode
+import com.reelblocker.enforce.Overlays
+import com.reelblocker.policy.BlockReason
+import com.reelblocker.policy.Decision
+import com.reelblocker.policy.PolicyEngine
+import com.reelblocker.policy.PolicyInput
+import com.reelblocker.track.UsageTracker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+
+private const val TAG = "ReelBlocker"
+
+class AccessibilityUiNode(private val n: AccessibilityNodeInfo) : UiNode {
+    override val viewId: String? get() = n.viewIdResourceName
+    override val contentDesc: String? get() = n.contentDescription?.toString()
+    override val text: String? get() = n.text?.toString()
+    override val isSelected: Boolean get() = n.isSelected
+    override val childCount: Int get() = n.childCount
+    override fun child(i: Int): UiNode? = n.getChild(i)?.let { AccessibilityUiNode(it) }
+}
+
+/**
+ * Watches Instagram and YouTube, classifies the current screen, asks the policy engine what to do
+ * and enforces it with BACK/HOME actions and overlays.
+ */
+class ReelBlockerService : AccessibilityService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var detector: Detector
+    private lateinit var overlays: Overlays
+    private lateinit var tracker: UsageTracker
+    private var ticker: Job? = null
+
+    private var last: Detection? = null
+
+    // State of the current short-form session.
+    private var shortFormSince = 0L
+    private var lastShortFormSeen = 0L
+    private var enteredViaTab = false
+    private var pagerIndex: Int? = null
+    private var scrolledPastFirst = false
+    private var frictionPassed = false
+    private var lastNudgeAtSeconds = 0L
+    private var lastBackAt = 0L
+    private var backsInARow = 0
+    private var mutedForFriction = false
+
+    @Volatile var lastDump: String = ""
+        private set
+
+    private val settings: Settings get() = AppGraph.settings.value
+
+    private val evalRunnable = Runnable { evaluate() }
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            scope.launch { tracker.onScreen(ScreenType.OUTSIDE, System.currentTimeMillis()) }
+            last = null
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        val json = assets.open("detection_rules.json").bufferedReader().use { it.readText() }
+        detector = Detector(DetectionRules.parse(json))
+        overlays = Overlays(this)
+        tracker = UsageTracker(AppGraph.db.stats())
+        AppGraph.service = this
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        scope.launch {
+            tracker.load()
+            AppGraph.ensureRolledOver()
+        }
+        ticker = scope.launch {
+            var n = 0
+            while (isActive) {
+                delay(5_000)
+                if (last?.type != null && last?.type != ScreenType.OUTSIDE) evaluate()
+                if (++n % 12 == 0) AppGraph.ensureRolledOver()
+            }
+        }
+        Log.i(TAG, "service connected")
+    }
+
+    override fun onAccessibilityEvent(e: AccessibilityEvent) {
+        val pkg = e.packageName?.toString() ?: return
+        if (detector.isTarget(pkg)) {
+            if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && last?.type?.isShortForm == true) {
+                onShortFormScroll(e)
+            }
+            scheduleEval(if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) 50 else 150)
+        } else if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (pkg in GUARDED_PACKAGES && settings.strictMode) guardSettings(pkg)
+            if (pkg != packageName) scheduleEval(150)
+        }
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        AppGraph.service = null
+        runCatching { unregisterReceiver(screenOff) }
+        restoreAudio()
+        overlays.hideAll()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun scheduleEval(delayMs: Long) {
+        main.removeCallbacks(evalRunnable)
+        main.postDelayed(evalRunnable, delayMs)
+    }
+
+    /** A reel pager reports its item index; moving off the first item means "scrolled to the next one". */
+    private fun onShortFormScroll(e: AccessibilityEvent) {
+        val idx = e.fromIndex
+        if (idx >= 0) {
+            val first = pagerIndex
+            if (first == null) pagerIndex = idx else if (idx != first) scrolledPastFirst = true
+        } else if (Build.VERSION.SDK_INT >= 28 && e.scrollDeltaY != 0) {
+            scrolledPastFirst = true
+        }
+    }
+
+    private fun evaluate() {
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString() ?: return
+        if (pkg == packageName) return // our own app and overlays
+        val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root))
+        else Detection(pkg, ScreenType.OUTSIDE)
+        onDetection(det)
+    }
+
+    private fun onDetection(det: Detection) {
+        val now = System.currentTimeMillis()
+        val prev = last
+        last = det
+
+        if (det.type.isShortForm) {
+            val fresh = prev?.type?.isShortForm != true && now - lastShortFormSeen > 3_000
+            if (fresh) {
+                shortFormSince = now
+                enteredViaTab = det.viaTab
+                pagerIndex = null
+                scrolledPastFirst = false
+            } else if (det.viaTab) {
+                enteredViaTab = true
+            }
+            lastShortFormSeen = now
+        } else {
+            if (now - lastShortFormSeen > 30_000) frictionPassed = false
+            if (prev?.type?.isShortForm == true) restoreAudio()
+        }
+
+        scope.launch {
+            if (tracker.onScreen(det.type, now)) {
+                lastNudgeAtSeconds = 0
+                AppGraph.ensureRolledOver()
+            }
+            val s = settings
+            val decision = PolicyEngine.decide(
+                PolicyInput(
+                    screen = det.type,
+                    enteredViaTab = enteredViaTab,
+                    scrolledPastFirst = scrolledPastFirst,
+                    policy = s.todayPolicy(),
+                    targets = s.targets,
+                    shortFormSecondsToday = tracker.shortFormSecondsToday,
+                    lastNudgeAtSeconds = lastNudgeAtSeconds,
+                    unlockActive = s.unlockActive(now),
+                    inSleepWindow = s.sleep.isLocked(AppGraph.minuteOfDay()),
+                    frictionPassed = frictionPassed,
+                )
+            )
+            enforce(decision, det)
+        }
+    }
+
+    private fun enforce(d: Decision, det: Detection) {
+        when (d) {
+            Decision.Allow -> {
+                backsInARow = 0
+                if (overlays.fullKind == "friction" && !det.type.isShortForm) { overlays.hideFull(); restoreAudio() }
+            }
+            is Decision.Nudge -> {
+                lastNudgeAtSeconds = tracker.shortFormSecondsToday
+                val msg = if (d.budgetMinutes != null)
+                    "${d.minutesToday} of ${d.budgetMinutes} min used today"
+                else "${d.minutesToday} min of Reels & Shorts today"
+                overlays.showNudge(msg)
+                count(nudges = 1)
+            }
+            is Decision.Friction -> {
+                if (overlays.fullKind != "friction") {
+                    muteAudio()
+                    count(frictions = 1)
+                    overlays.showFriction(d.seconds,
+                        onContinue = { frictionPassed = true; restoreAudio() },
+                        onLeave = { restoreAudio(); performGlobalAction(GLOBAL_ACTION_BACK) })
+                }
+            }
+            is Decision.Block -> block(d.reason)
+            is Decision.BlockApp -> {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                if (overlays.fullKind != "sleep") {
+                    count(blocks = 1)
+                    val s = settings.sleep
+                    overlays.showSleep("Instagram and YouTube are locked until ${fmt(s.lockEnd())}.") {}
+                }
+            }
+        }
+    }
+
+    private fun block(reason: BlockReason) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 700) return
+        lastBackAt = now
+        backsInARow++
+        // Back usually lands on the feed. If something keeps us on short-form, fall back to HOME.
+        performGlobalAction(if (backsInARow > 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
+        if (overlays.fullKind == "block") return
+        count(blocks = 1)
+        val s = settings
+        val (title, msg) = when (reason) {
+            BlockReason.BUDGET_EXHAUSTED -> "Today's budget is used up" to
+                "You've had ${s.todayPolicy().budgetMinutes} min of Reels & Shorts today. Back tomorrow."
+            BlockReason.SINGLE_REEL_SCROLL -> "That's the one you were sent" to
+                "You can watch reels people send you, but not scroll on from them."
+            BlockReason.FEED_BLOCKED -> "Feed is blocked" to "DMs, Stories and search still work."
+            BlockReason.EXPLORE_BLOCKED -> "Explore is blocked" to "DMs, Stories and profiles still work."
+            else -> "Reels & Shorts are blocked" to
+                if (s.streak > 0) "You've stayed on track ${s.streak} day${if (s.streak == 1) "" else "s"} in a row."
+                else "Your feed, your way. Not the algorithm's."
+        }
+        val earn = "Earn a few minutes (${s.challengeKind.title.lowercase()})"
+        overlays.showBlock(title, msg, onOk = {}, earnLabel = earn, onEarn = { openChallenge() })
+    }
+
+    private fun openChallenge() {
+        startActivity(Intent(this, ChallengeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Strict mode: back out of the screens that would switch the service off or uninstall the app. */
+    private fun guardSettings(pkg: String) {
+        val s = settings
+        if (s.canLoosen(System.currentTimeMillis())) return
+        val root = rootInActiveWindow ?: return
+        val snap = Detector.snapshot(AccessibilityUiNode(root), maxNodes = 600)
+        val mentionsUs = snap.texts.any { it.contains(APP_LABEL, ignoreCase = true) }
+        if (!mentionsUs) return
+        val risky = pkg != "com.android.settings" || snap.texts.any { t ->
+            RISKY_WORDS.any { t.contains(it, ignoreCase = true) }
+        }
+        if (risky) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            overlays.showNudge("Strict mode is on. Ask for a settings unlock in ReelBlocker first.")
+        }
+    }
+
+    private fun muteAudio() {
+        val am = getSystemService(AudioManager::class.java)
+        if (!mutedForFriction) {
+            runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0) }
+            mutedForFriction = true
+        }
+    }
+
+    private fun restoreAudio() {
+        if (!mutedForFriction) return
+        val am = getSystemService(AudioManager::class.java)
+        runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+        mutedForFriction = false
+    }
+
+    private fun count(blocks: Int = 0, nudges: Int = 0, frictions: Int = 0) {
+        scope.launch(Dispatchers.IO) {
+            AppGraph.db.stats().addCountsSafe(AppGraph.today(), blocks = blocks, nudges = nudges, frictions = frictions)
+        }
+    }
+
+    private fun fmt(minuteOfDay: Int) = "%d:%02d".format(minuteOfDay / 60, minuteOfDay % 60)
+
+    // ---- developer tools ----
+
+    /** Waits [delayMs] so you can switch to Instagram/YouTube, then dumps that screen's node tree. */
+    fun captureDump(delayMs: Long, onDone: (String) -> Unit) {
+        main.postDelayed({
+            val root = rootInActiveWindow
+            val text = if (root == null) "No active window." else {
+                val pkg = root.packageName?.toString() ?: "?"
+                val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root)) else Detection(pkg, ScreenType.OUTSIDE)
+                "package=$pkg\ndetected=${det.type} viaTab=${det.viaTab} matched=${det.matched}\n\n" +
+                    Detector.dump(AccessibilityUiNode(root))
+            }
+            lastDump = text
+            Log.i(TAG, "DUMP\n$text")
+            runCatching { File(filesDir, "last_dump.txt").writeText(text) }
+            onDone(text)
+        }, delayMs)
+    }
+
+    fun previewBlock() = block(BlockReason.FULL_BLOCK)
+
+    companion object {
+        const val APP_LABEL = "ReelBlocker"
+        val GUARDED_PACKAGES = setOf(
+            "com.android.settings",
+            "com.google.android.packageinstaller",
+            "com.android.packageinstaller",
+            "com.samsung.accessibility",
+        )
+        private val RISKY_WORDS = listOf("uninstall", "force stop", "use reelblocker", "turn off", "stop", "disable")
+    }
+}

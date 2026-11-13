@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">ReelBlocker</string>
+    <string name="accessibility_description">ReelBlocker uses this to detect when Instagram Reels or YouTube Shorts are on screen and to block them (by pressing Back and showing a block screen) according to your plan. It does not read your messages or collect personal data.</string>
+</resources>

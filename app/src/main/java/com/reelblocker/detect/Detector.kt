@@ -1,0 +1,152 @@
+package com.reelblocker.detect
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the user is looking at right now. */
+enum class ScreenType {
+    REELS, SHORTS, IG_FEED, IG_EXPLORE,
+    /** Inside Instagram or YouTube, on a screen we never block (DMs, Stories, search, long-form video). */
+    OTHER_IN_APP,
+    /** Not in a target app at all. */
+    OUTSIDE;
+
+    val isShortForm get() = this == REELS || this == SHORTS
+}
+
+/** Minimal view of an accessibility node, so detection can be unit tested with fake trees. */
+interface UiNode {
+    val viewId: String?
+    val contentDesc: String?
+    val text: String?
+    val isSelected: Boolean
+    val childCount: Int
+    fun child(i: Int): UiNode?
+}
+
+data class ScreenRule(
+    val type: ScreenType,
+    val pkg: String,
+    /** Matches when any of these view ids is on screen. */
+    val anyIds: List<String> = emptyList(),
+    /** Matches when a bottom-nav tab with one of these ids is selected. */
+    val tabSelectedIds: List<String> = emptyList(),
+    /** Matches when a selected node's content description equals one of these (lowercase). */
+    val tabSelectedDescs: List<String> = emptyList(),
+    /** Never matches while any of these ids is on screen. */
+    val noneIds: List<String> = emptyList(),
+)
+
+data class DetectionRules(val targetPackages: Set<String>, val rules: List<ScreenRule>) {
+    companion object {
+        fun parse(json: String): DetectionRules {
+            val root = JSONObject(json)
+            val pkgs = root.getJSONArray("targetPackages").strings().toSet()
+            val rules = root.getJSONArray("rules").let { arr ->
+                (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    ScreenRule(
+                        type = ScreenType.valueOf(o.getString("type")),
+                        pkg = o.getString("package"),
+                        anyIds = o.optJSONArray("anyIds").strings(),
+                        tabSelectedIds = o.optJSONArray("tabSelectedIds").strings(),
+                        tabSelectedDescs = o.optJSONArray("tabSelectedDescs").strings().map { it.lowercase() },
+                        noneIds = o.optJSONArray("noneIds").strings(),
+                    )
+                }
+            }
+            return DetectionRules(pkgs, rules)
+        }
+
+        private fun JSONArray?.strings(): List<String> =
+            if (this == null) emptyList() else (0 until length()).map { getString(it) }
+    }
+}
+
+data class Detection(
+    val pkg: String,
+    val type: ScreenType,
+    /** True when the match came from the bottom-nav tab (user chose the feed), not a shared link. */
+    val viaTab: Boolean = false,
+    val matched: String? = null,
+)
+
+/** Everything detection needs from one pass over the tree. */
+data class TreeSnapshot(
+    val ids: Set<String>,
+    val selectedIds: Set<String>,
+    val selectedDescs: Set<String>,
+    val texts: List<String>,
+)
+
+class Detector(val rules: DetectionRules) {
+
+    fun isTarget(pkg: String?) = pkg != null && pkg in rules.targetPackages
+
+    fun classify(pkg: String, root: UiNode): Detection {
+        if (!isTarget(pkg)) return Detection(pkg, ScreenType.OUTSIDE)
+        return classify(pkg, snapshot(root))
+    }
+
+    fun classify(pkg: String, snap: TreeSnapshot): Detection {
+        for (rule in rules.rules) {
+            if (rule.pkg != pkg) continue
+            if (rule.noneIds.any { it in snap.ids }) continue
+            rule.tabSelectedIds.firstOrNull { it in snap.selectedIds }?.let {
+                return Detection(pkg, rule.type, viaTab = true, matched = "tab:$it")
+            }
+            rule.tabSelectedDescs.firstOrNull { it in snap.selectedDescs }?.let {
+                return Detection(pkg, rule.type, viaTab = true, matched = "tabdesc:$it")
+            }
+            rule.anyIds.firstOrNull { it in snap.ids }?.let {
+                return Detection(pkg, rule.type, viaTab = false, matched = "id:$it")
+            }
+        }
+        return Detection(pkg, ScreenType.OTHER_IN_APP)
+    }
+
+    companion object {
+        /** Breadth-first walk, capped so a huge tree can't stall the service. */
+        fun snapshot(root: UiNode, maxNodes: Int = 1500): TreeSnapshot {
+            val ids = HashSet<String>()
+            val selIds = HashSet<String>()
+            val selDescs = HashSet<String>()
+            val texts = ArrayList<String>()
+            val queue = ArrayDeque<UiNode>()
+            queue.add(root)
+            var seen = 0
+            while (queue.isNotEmpty() && seen < maxNodes) {
+                val n = queue.removeFirst()
+                seen++
+                val id = n.viewId?.substringAfter(":id/")
+                if (id != null) ids += id
+                if (n.isSelected) {
+                    if (id != null) selIds += id
+                    n.contentDesc?.let { selDescs += it.trim().lowercase() }
+                }
+                n.text?.let { if (texts.size < 200) texts += it }
+                n.contentDesc?.let { if (texts.size < 200) texts += it }
+                for (i in 0 until n.childCount) n.child(i)?.let { queue.add(it) }
+            }
+            return TreeSnapshot(ids, selIds, selDescs, texts)
+        }
+
+        /** Human-readable dump used by the developer screen to discover new ids. */
+        fun dump(root: UiNode, maxNodes: Int = 800): String {
+            val sb = StringBuilder()
+            var count = 0
+            fun walk(n: UiNode, depth: Int) {
+                if (count++ >= maxNodes) return
+                sb.append("  ".repeat(depth.coerceAtMost(30)))
+                sb.append(n.viewId?.substringAfter(":id/") ?: "-")
+                n.contentDesc?.let { sb.append(" desc=\"").append(it.take(40)).append('"') }
+                n.text?.let { sb.append(" text=\"").append(it.take(40)).append('"') }
+                if (n.isSelected) sb.append(" [SELECTED]")
+                sb.append('\n')
+                for (i in 0 until n.childCount) n.child(i)?.let { walk(it, depth + 1) }
+            }
+            walk(root, 0)
+            return sb.toString()
+        }
+    }
+}
