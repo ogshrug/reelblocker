@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 enum class PlanMode { TAPER, MANUAL }
-enum class ChallengeKind(val title: String) { PUSHUPS("Push-ups"), SQUATS("Squats"), REFLECTION("Written reflection") }
+enum class ChallengeKind(val title: String) { PUSHUPS("Push-ups"), SQUATS("Squats") }
 
 data class Settings(
     val onboarded: Boolean = false,
@@ -242,8 +242,7 @@ class SettingsStore(private val context: Context) {
     }
 }
 
-fun ChallengeKind.exercise(): Exercise? = when (this) {
+fun ChallengeKind.exercise(): Exercise = when (this) {
     ChallengeKind.PUSHUPS -> Exercise.PUSHUPS
     ChallengeKind.SQUATS -> Exercise.SQUATS
-    ChallengeKind.REFLECTION -> null
 }

@@ -190,7 +190,7 @@ class ReelBlockerService : AccessibilityService() {
         lastCoverAt = System.currentTimeMillis()
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
-        if (!detector.isTarget(pkg)) { overlays.hideCovers(); return }
+        if (!detector.isTarget(pkg)) { stopCoverTracking(); return }
         updateTabCovers(root, Detection(pkg, last?.takeIf { it.pkg == pkg }?.type ?: ScreenType.OTHER_IN_APP))
     }
 
@@ -209,10 +209,10 @@ class ReelBlockerService : AccessibilityService() {
         evalPendingSince = 0L
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
-        if (pkg == packageName) { overlays.hideCovers(); return } // our own app and overlays
+        if (pkg == packageName) { stopCoverTracking(); return } // our own app and overlays
         val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root))
         else Detection(pkg, ScreenType.OUTSIDE)
-        updateTabCovers(root, det)
+        if (det.type == ScreenType.OUTSIDE) stopCoverTracking() else updateTabCovers(root, det)
         onDetection(det)
     }
 
@@ -312,17 +312,14 @@ class ReelBlockerService : AccessibilityService() {
         count(blocks = 1)
         val s = settings
         val (title, msg) = when (reason) {
-            BlockReason.BUDGET_EXHAUSTED -> "Today's budget is used up" to
-                "You've had ${s.todayPolicy().budgetMinutes} min of Reels & Shorts today. Back tomorrow."
-            BlockReason.SINGLE_REEL_SCROLL -> "That's the one you were sent" to
-                "You can watch reels people send you, but not scroll on from them."
+            BlockReason.BUDGET_EXHAUSTED -> "Today's ${s.todayPolicy().budgetMinutes} minutes are used up" to
+                "Reels & Shorts are blocked until tomorrow."
+            BlockReason.SINGLE_REEL_SCROLL -> "Only the reel you were sent" to "Scrolling on is blocked."
             BlockReason.FEED_BLOCKED -> "Feed is blocked" to "DMs, Stories and search still work."
             BlockReason.EXPLORE_BLOCKED -> "Explore is blocked" to "DMs, Stories and profiles still work."
-            else -> "Reels & Shorts are blocked" to
-                if (s.streak > 0) "You've stayed on track ${s.streak} day${if (s.streak == 1) "" else "s"} in a row."
-                else "Your feed, your way. Not the algorithm's."
+            else -> "Reels & Shorts are blocked" to "Earn a few minutes with a challenge."
         }
-        val earn = "Earn a few minutes (${s.challengeKind.title.lowercase()})"
+        val earn = "Earn ${s.maxUnlockMinutes} min · ${s.maxUnlockMinutes * s.repsPerMinute} ${s.challengeKind.title.lowercase()}"
         overlays.showBlock(title, msg, onOk = {}, earnLabel = earn, onEarn = { openChallenge() })
     }
 
@@ -345,32 +342,102 @@ class ReelBlockerService : AccessibilityService() {
     private fun updateTabCovers(root: AccessibilityNodeInfo, det: Detection) {
         val ref = detector.rules.hideTabs[det.pkg]
         if (ref == null || !settings.hideTabButtons || det.type == ScreenType.OUTSIDE || !shortFormBlockedNow(det.pkg)) {
-            overlays.hideCovers(); return
+            stopCoverTracking(); return
         }
-        val rects = LinkedHashSet<Rect>()
-        val dm = resources.displayMetrics
-        fun add(n: AccessibilityNodeInfo) {
+        val screen = realScreen()
+        val found = ArrayList<AccessibilityNodeInfo>()
+        fun consider(n: AccessibilityNodeInfo) {
             if (!n.isVisibleToUser) return
             val r = Rect().also { n.getBoundsInScreen(it) }
-            // Only ever cover something shaped like a bottom-nav button: small, and in the bottom 20% of the screen.
+            // Only ever cover something shaped like a bottom-nav button in the bottom 20% of the screen.
             // Other nodes can share the label (e.g. a "Reels" page or section), and covering those hides the app.
-            val buttonSized = r.width() in 1..(dm.widthPixels * 2 / 5) && r.height() in 1..(dm.heightPixels / 8)
-            if (buttonSized && r.top >= dm.heightPixels * 4 / 5) rects += r
+            if (isNavButton(r, screen.width(), screen.height()) && r.top >= screen.height() * 4 / 5) found += n
         }
-        ref.ids.forEach { id -> root.findAccessibilityNodeInfosByViewId("${det.pkg}:id/$id").forEach(::add) }
-        if (rects.isEmpty()) ref.descs.forEach { d -> findByLabel(root, d).forEach(::add) }
-        if (rects.isEmpty()) { overlays.hideCovers(); return }
+        ref.ids.forEach { id -> root.findAccessibilityNodeInfosByViewId("${det.pkg}:id/$id").forEach(::consider) }
+        if (found.isEmpty()) ref.descs.forEach { d -> findByLabel(root, d).forEach(::consider) }
+        if (found.isEmpty()) {
+            // Bar not on screen right now (e.g. YouTube hid it while scrolling). Keep tracking the nodes we have.
+            if (trackedNodes.isEmpty()) overlays.hideCovers()
+            return
+        }
+        trackedNodes = found
+        trackedPkg = det.pkg
+        coverColor = colorFor(det.pkg)
+        placeTrackedCovers()
+        if (!tracking) { tracking = true; main.post(coverTick) }
+    }
+
+    // ---- frame-rate tracking: nav bars slide in and out without sending accessibility events ----
+    private var trackedNodes: List<AccessibilityNodeInfo> = emptyList()
+    private var trackedPkg: String? = null
+    private var coverColor = Color.BLACK
+    private var tracking = false
+    private var lostTicks = 0
+
+    private val coverTick = object : Runnable {
+        override fun run() {
+            if (!tracking) return
+            if (!placeTrackedCovers()) {
+                // Node went stale (view recycled / screen changed): search again, at most every ~200 ms.
+                if (++lostTicks % 6 == 0) refreshCovers()
+            } else lostTicks = 0
+            if (tracking) main.postDelayed(this, 32)
+        }
+    }
+
+    /** The full physical screen, including the gesture/nav-bar area (displayMetrics leaves that out on some phones). */
+    private fun realScreen(): Rect =
+        if (Build.VERSION.SDK_INT >= 30) Rect(getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds)
+        else android.util.DisplayMetrics().also {
+            @Suppress("DEPRECATION") getSystemService(android.view.WindowManager::class.java).defaultDisplay.getRealMetrics(it)
+        }.let { Rect(0, 0, it.widthPixels, it.heightPixels) }
+
+    private fun isNavButton(r: Rect, w: Int, h: Int) =
+        r.width() in 1..(w * 2 / 5) && r.height() in 1..(h / 8)
+
+    /**
+     * Re-reads each tracked node's live position and moves the covers with it, clipped to the screen.
+     * Returns false if a node is gone and needs a fresh search.
+     */
+    private fun placeTrackedCovers(): Boolean {
+        val screen = realScreen()
+        val rects = ArrayList<Rect>()
+        var alive = true
+        for (n in trackedNodes) {
+            if (!n.refresh()) { alive = false; continue }
+            if (!n.isVisibleToUser) continue
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            if (!isNavButton(r, screen.width(), screen.height())) continue
+            // Sliding bar: cover only the part still on screen, and only near the bottom.
+            if (!r.intersect(screen) || r.height() < 2 || r.top < screen.height() * 3 / 5) continue
+            rects += r
+        }
+        if (rects.isEmpty()) overlays.hideCovers() else overlays.showCovers(rects, coverColor)
+        return alive && trackedNodes.isNotEmpty()
+    }
+
+    private fun stopCoverTracking() {
+        tracking = false
+        trackedNodes = emptyList()
+        trackedPkg = null
+        main.removeCallbacks(coverTick)
+        overlays.hideCovers()
+    }
+
+    private fun colorFor(pkg: String): Int {
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val key = "${det.pkg}:$night"
+        val key = "$pkg:$night"
         val cached = navColorCache[key]
-        val color = cached?.first ?: when {
+        val now = System.currentTimeMillis()
+        if ((cached == null || now - cached.second > 5 * 60_000) && trackedNodes.isNotEmpty()) {
+            val r = Rect().also { trackedNodes.first().getBoundsInScreen(it) }
+            sampleNavColor(key, r)
+        }
+        return cached?.first ?: when {
             !night -> Color.WHITE
-            det.pkg == "com.google.android.youtube" -> Color.parseColor("#0F0F0F")
+            pkg == "com.google.android.youtube" -> Color.parseColor("#0F0F0F")
             else -> Color.parseColor("#0C1014") // Instagram dark nav bar
         }
-        overlays.showCovers(rects.toList(), color)
-        val now = System.currentTimeMillis()
-        if (cached == null || now - cached.second > 5 * 60_000) sampleNavColor(key, rects.first())
     }
 
     /** pkg:night -> (nav bar colour, when sampled). */
@@ -384,8 +451,9 @@ class ReelBlockerService : AccessibilityService() {
     private fun sampleNavColor(key: String, r: Rect) {
         if (Build.VERSION.SDK_INT < 30 || sampling) return
         sampling = true
-        val x = if (r.left > 8) r.left - 4 else r.right + 4
-        val y = r.bottom - 4
+        // Sample just outside all four corners of the button and take the most common colour: one side can
+        // land on a highlighted neighbour (e.g. Instagram's selected-Home pill), the bar background wins the vote.
+        val points = listOf(r.left - 3 to r.top + 3, r.right + 3 to r.top + 3, r.left - 3 to r.bottom - 3, r.right + 3 to r.bottom - 3)
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 runCatching {
@@ -393,9 +461,12 @@ class ReelBlockerService : AccessibilityService() {
                     val bmp = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                     hb.close()
                     if (bmp != null) {
-                        val c = bmp.getPixel(x.coerceIn(0, bmp.width - 1), y.coerceIn(0, bmp.height - 1)) or 0xFF000000.toInt()
+                        val c = points
+                            .map { (px, py) -> bmp.getPixel(px.coerceIn(0, bmp.width - 1), py.coerceIn(0, bmp.height - 1)) or 0xFF000000.toInt() }
+                            .groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
                         bmp.recycle()
                         navColorCache[key] = c to System.currentTimeMillis()
+                        if (key.startsWith("$trackedPkg:")) coverColor = c
                         overlays.recolorCovers(c)
                         debug("nav colour for $key = #%06X".format(c and 0xFFFFFF))
                     }
@@ -425,12 +496,12 @@ class ReelBlockerService : AccessibilityService() {
         for (id in esc.ids) {
             root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").firstOrNull()?.let { if (clickUp(it)) return true }
         }
-        val dm = resources.displayMetrics
+        val screenH = realScreen().height()
         for (d in esc.descs) {
             // Only bottom-bar buttons: other nodes may share the "Home" label.
             val tab = findByLabel(root, d).firstOrNull { n ->
                 val r = Rect().also { n.getBoundsInScreen(it) }
-                n.isVisibleToUser && r.top >= dm.heightPixels * 4 / 5
+                n.isVisibleToUser && r.top >= screenH * 4 / 5
             }
             if (clickUp(tab)) return true
         }

@@ -149,20 +149,15 @@ fun HomeScreen(modifier: Modifier) {
             StatTile("${(s.baselineMinutes - usedMin).coerceAtLeast(0)}m", "saved today", Modifier.weight(1f))
         }
 
-        Section("Need to post something?") {
+        Section("Earn time") {
             Text(
-                if (s.strictMode) "Strict mode is on, so Post Mode costs a challenge."
-                else "Post Mode unlocks everything for ${s.postModeMinutes} minutes.",
+                "Unlock Reels & Shorts for ${s.maxUnlockMinutes} minutes with ${s.maxUnlockMinutes * s.repsPerMinute} " +
+                    "${s.challengeKind.title.lowercase()}. Need to post? Post Mode unlocks ${s.postModeMinutes} minutes the same way.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({
-                    if (s.strictMode) context.startActivity(ChallengeActivity.intent(context, s.postModeMinutes, "Post Mode"))
-                    else scope.launch {
-                        if (AppGraph.unlocksUsedToday() < s.dailyUnlockCap) AppGraph.grantUnlock(s.postModeMinutes, "Post Mode")
-                    }
-                }) { Text("Post Mode") }
-                OutlinedButton({ context.startActivity(ChallengeActivity.intent(context)) }) { Text("Earn time") }
+                Button({ context.startActivity(ChallengeActivity.intent(context)) }) { Text("Earn time") }
+                OutlinedButton({ context.startActivity(ChallengeActivity.intent(context, s.postModeMinutes, "Post Mode")) }) { Text("Post Mode") }
             }
         }
     }

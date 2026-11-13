@@ -92,7 +92,7 @@ fun SettingsScreen(modifier: Modifier) {
         Section("Strict mode") {
             ToggleRow(
                 "Strict mode",
-                "Loosening anything takes a 10-minute cooldown, unlocking costs a challenge, and the settings pages that would turn ReelBlocker off are blocked.",
+                "Loosening any setting takes a 10-minute wait, and the system pages that would turn ReelBlocker off are blocked.",
                 s.strictMode, enabled = !s.strictMode || loosen,
             ) { v -> set { it.copy(strictMode = v, settingsUnlockRequestedAt = 0) } }
             if (s.strictMode) {

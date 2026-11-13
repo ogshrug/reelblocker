@@ -95,28 +95,22 @@ class Overlays(private val context: Context) {
         p.addView(text(title, 26f, bold = true))
         p.addView(text(message, 16f, alpha = 200))
         p.addView(View(context), LinearLayout.LayoutParams(1, dp(24)))
-        p.addView(button("Back to what I was doing", true) { hideFull(); onOk() })
+        p.addView(button("Close", true) { hideFull(); onOk() })
         if (earnLabel != null && onEarn != null) p.addView(button(earnLabel, false) { hideFull(); onEarn() })
         showFull("block", p)
     }
 
-    /** Pause screen with a countdown, then a "why are you here" choice before continuing. */
-    fun showFriction(seconds: Int, onContinue: (reason: String) -> Unit, onLeave: () -> Unit) {
+    /** Pause screen: a countdown, then Continue. */
+    fun showFriction(seconds: Int, onContinue: () -> Unit, onLeave: () -> Unit) {
         val p = panel()
-        val title = text("Take a breath", 26f, bold = true)
+        p.addView(text("Wait", 26f, bold = true))
         val counter = text("$seconds", 64f, bold = true)
-        val sub = text("Reels and Shorts are designed to keep you scrolling.", 16f, alpha = 200)
-        p.addView(title); p.addView(counter); p.addView(sub)
-        val choices = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        choices.addView(text("Why are you opening this?", 18f, bold = true))
-        listOf("Watching something a friend sent", "Taking a planned break", "Honestly, I'm bored").forEach { r ->
-            choices.addView(button(r, false) {
-                hideFull()
-                onContinue(r)
-            })
-        }
-        p.addView(choices)
+        p.addView(counter)
+        p.addView(text("Reels & Shorts open after the countdown.", 16f, alpha = 200))
+        p.addView(View(context), LinearLayout.LayoutParams(1, dp(24)))
+        val cont = button("Continue", false) { hideFull(); onContinue() }.apply { isEnabled = false; alpha = 0.4f }
         p.addView(button("Leave", true) { hideFull(); onLeave() })
+        p.addView(cont)
         showFull("friction", p)
 
         var left = seconds
@@ -125,8 +119,8 @@ class Overlays(private val context: Context) {
                 if (full !== p) return
                 left--
                 if (left <= 0) {
-                    counter.visibility = View.GONE
-                    choices.visibility = View.VISIBLE
+                    counter.text = "0"
+                    cont.isEnabled = true; cont.alpha = 1f
                 } else {
                     counter.text = "$left"
                     main.postDelayed(this, 1000)
@@ -181,10 +175,12 @@ class Overlays(private val context: Context) {
                 PixelFormat.OPAQUE,
             ).apply { gravity = Gravity.TOP or Gravity.START; x = r.left; y = r.top }
             if (i < covers.size) {
-                covers[i].setBackgroundColor(color)
-                runCatching { wm.updateViewLayout(covers[i], lp) }
+                val v = covers[i]
+                v.setBackgroundColor(color)
+                // Called every frame or two while tracking; only touch the window when it actually moved.
+                if (v.tag != r) { v.tag = android.graphics.Rect(r); runCatching { wm.updateViewLayout(v, lp) } }
             } else {
-                val v = View(context).apply { setBackgroundColor(color); isClickable = true }
+                val v = View(context).apply { setBackgroundColor(color); isClickable = true; tag = android.graphics.Rect(r) }
                 if (runCatching { wm.addView(v, lp) }.isSuccess) covers += v
             }
         }

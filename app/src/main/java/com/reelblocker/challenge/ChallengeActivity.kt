@@ -98,7 +98,6 @@ class ChallengeActivity : ComponentActivity() {
 private sealed interface Phase {
     data object Setup : Phase
     data object Exercising : Phase
-    data object Reflecting : Phase
     data object Verifying : Phase
     data class Done(val minutes: Int, val note: String) : Phase
     data class Failed(val reason: String) : Phase
@@ -143,7 +142,7 @@ private fun ChallengeScreen(fixedMinutes: Int?, label: String, onClose: () -> Un
         ) {
             when (val p = phase) {
                 Phase.Setup -> {
-                    Text("Earn some time", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("Earn time", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     if (used >= s.dailyUnlockCap) {
                         Text("You've used all ${s.dailyUnlockCap} unlocks for today. They reset at midnight.")
                         Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("OK") }
@@ -160,48 +159,26 @@ private fun ChallengeScreen(fixedMinutes: Int?, label: String, onClose: () -> Un
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ChallengeKind.entries.forEach { k -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.title) }) }
                     }
-                    val desc = when (kind) {
-                        ChallengeKind.REFLECTION -> "Write at least 40 words on why you need this time. ${if (s.ai.isConfigured) "An AI checks that it's genuine." else ""}"
-                        else -> "Do $requiredReps ${kind.title.lowercase()} (${s.repsPerMinute} per minute of unlock). " +
-                            "Prop your phone up so your whole body is in view, side-on. " +
-                            if (s.ai.isConfigured) "Photos taken during your reps are checked by an AI (${s.aiModel})." else "Counted on your phone only. Add an AI key in Settings for verification."
-                    }
+                    val desc = "Do $requiredReps ${kind.title.lowercase()} (${s.repsPerMinute} per minute). " +
+                        "Prop your phone up side-on so your whole body is in view. " +
+                        if (s.ai.isConfigured) "A few photos are checked by AI when you finish." else "Counted on your phone only. Add an AI key in Settings to verify."
                     Text(desc, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
                     Button(
-                        onClick = { phase = if (kind == ChallengeKind.REFLECTION) Phase.Reflecting else Phase.Exercising },
+                        onClick = { phase = Phase.Exercising },
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) { Text("Start") }
-                    OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Never mind, I'll stay focused") }
+                    OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
                 }
 
                 Phase.Exercising -> {
-                    val ex = kind.exercise()!!
+                    val ex = kind.exercise()
                     ExerciseCamera(ex, requiredReps, onCancel = { phase = Phase.Setup }) { frames ->
                         if (s.ai.isConfigured) {
                             phase = Phase.Verifying
                             scope.launch { finishWith(AiVerifier.verifyExercise(s.ai, ex, requiredReps, frames), "") }
                         } else finishWith(null, "Counted on-device only (no AI key set).")
                     }
-                }
-
-                Phase.Reflecting -> {
-                    var text by remember { mutableStateOf("") }
-                    val words = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-                    Text("Why do you need this time?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().height(220.dp), placeholder = { Text("Be honest with yourself…") })
-                    Text("$words / 40 words", color = if (words >= 40) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(
-                        enabled = words >= 40,
-                        onClick = {
-                            if (s.ai.isConfigured) {
-                                phase = Phase.Verifying
-                                scope.launch { finishWith(AiVerifier.judgeReflection(s.ai, text), "") }
-                            } else finishWith(null, "Not AI-checked (no AI key set).")
-                        },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                    ) { Text("Submit") }
-                    OutlinedButton(onClick = { phase = Phase.Setup }, modifier = Modifier.fillMaxWidth()) { Text("Back") }
                 }
 
                 Phase.Verifying -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
