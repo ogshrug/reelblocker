@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.media.AudioManager
@@ -13,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
@@ -327,12 +329,52 @@ class ReelBlockerService : AccessibilityService() {
         }
         if (rects.isEmpty()) { overlays.hideCovers(); return }
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val color = when {
+        val key = "${det.pkg}:$night"
+        val cached = navColorCache[key]
+        val color = cached?.first ?: when {
             !night -> Color.WHITE
             det.pkg == "com.google.android.youtube" -> Color.parseColor("#0F0F0F")
-            else -> Color.BLACK
+            else -> Color.parseColor("#0C1014") // Instagram dark nav bar
         }
         overlays.showCovers(rects.toList(), color)
+        val now = System.currentTimeMillis()
+        if (cached == null || now - cached.second > 5 * 60_000) sampleNavColor(key, rects.first())
+    }
+
+    /** pkg:night -> (nav bar colour, when sampled). */
+    private val navColorCache = HashMap<String, Pair<Int, Long>>()
+    private var sampling = false
+
+    /**
+     * Android 11+: screenshot the display and read the nav bar's colour just beside the covered button
+     * (outside the cover itself), so the patch matches in any theme.
+     */
+    private fun sampleNavColor(key: String, r: Rect) {
+        if (Build.VERSION.SDK_INT < 30 || sampling) return
+        sampling = true
+        val x = if (r.left > 8) r.left - 4 else r.right + 4
+        val y = r.bottom - 4
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                runCatching {
+                    val hb = result.hardwareBuffer
+                    val bmp = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                    hb.close()
+                    if (bmp != null) {
+                        val c = bmp.getPixel(x.coerceIn(0, bmp.width - 1), y.coerceIn(0, bmp.height - 1)) or 0xFF000000.toInt()
+                        bmp.recycle()
+                        navColorCache[key] = c to System.currentTimeMillis()
+                        overlays.recolorCovers(c)
+                        debug("nav colour for $key = #%06X".format(c and 0xFFFFFF))
+                    }
+                }
+                sampling = false
+            }
+            override fun onFailure(errorCode: Int) {
+                debug("screenshot failed: $errorCode")
+                sampling = false
+            }
+        })
     }
 
     /** Clicks the target app's Home tab (from the "escape" rules), or its clickable parent. */

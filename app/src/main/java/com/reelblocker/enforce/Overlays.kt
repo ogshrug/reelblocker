@@ -190,6 +190,8 @@ class Overlays(private val context: Context) {
         }
     }
 
+    fun recolorCovers(color: Int) = main.post { covers.forEach { it.setBackgroundColor(color) } }
+
     fun hideCovers() = main.post {
         covers.forEach { runCatching { wm.removeView(it) } }
         covers.clear()
