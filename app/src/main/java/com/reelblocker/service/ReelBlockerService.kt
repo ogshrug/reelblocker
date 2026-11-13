@@ -12,6 +12,8 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.ContextCompat
+import com.reelblocker.BuildConfig
 import com.reelblocker.challenge.ChallengeActivity
 import com.reelblocker.data.AppGraph
 import com.reelblocker.data.Settings
@@ -95,6 +97,9 @@ class ReelBlockerService : AccessibilityService() {
         overlays = Overlays(this)
         tracker = UsageTracker(AppGraph.db.stats())
         AppGraph.service = this
+        // The system may reconnect the same instance (e.g. after UiAutomation runs); don't double up.
+        ticker?.cancel()
+        runCatching { unregisterReceiver(screenOff) }
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         scope.launch {
             tracker.load()
@@ -108,7 +113,11 @@ class ReelBlockerService : AccessibilityService() {
                 if (++n % 12 == 0) AppGraph.ensureRolledOver()
             }
         }
-        Log.i(TAG, "service connected")
+        debug("service connected")
+        if (BuildConfig.DEBUG) {
+            runCatching { unregisterReceiver(debugDump) }
+            ContextCompat.registerReceiver(this, debugDump, IntentFilter(ACTION_DEBUG_DUMP), ContextCompat.RECEIVER_EXPORTED)
+        }
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
@@ -129,6 +138,7 @@ class ReelBlockerService : AccessibilityService() {
     override fun onDestroy() {
         AppGraph.service = null
         runCatching { unregisterReceiver(screenOff) }
+        runCatching { unregisterReceiver(debugDump) }
         restoreAudio()
         overlays.hideAll()
         scope.cancel()
@@ -164,6 +174,7 @@ class ReelBlockerService : AccessibilityService() {
         val now = System.currentTimeMillis()
         val prev = last
         last = det
+        if (prev?.type != det.type) debug("screen ${det.type} pkg=${det.pkg} viaTab=${det.viaTab} matched=${det.matched}")
 
         if (det.type.isShortForm) {
             val fresh = prev?.type?.isShortForm != true && now - lastShortFormSeen > 3_000
@@ -206,6 +217,7 @@ class ReelBlockerService : AccessibilityService() {
     }
 
     private fun enforce(d: Decision, det: Detection) {
+        if (d != Decision.Allow) debug("decision $d on ${det.type}")
         when (d) {
             Decision.Allow -> {
                 backsInARow = 0
@@ -311,6 +323,34 @@ class ReelBlockerService : AccessibilityService() {
 
     // ---- developer tools ----
 
+    /** Debug builds: logcat plus files/debug.log (some phones, e.g. vivo, hide app logcat output). */
+    private fun debug(msg: String) {
+        Log.d(TAG, msg)
+        if (!BuildConfig.DEBUG) return
+        runCatching {
+            val f = File(filesDir, "debug.log")
+            if (f.length() > 512_000) f.delete()
+            f.appendText("${java.time.LocalTime.now().withNano(0)} $msg\n")
+        }
+    }
+
+    /**
+     * Debug builds: `adb shell am broadcast -a com.reelblocker.DEBUG_DUMP -p com.reelblocker [--ez text true]`
+     * writes the current screen's tree to files/last_dump.txt. View ids only unless text is asked for.
+     */
+    private val debugDump = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val withText = i?.getBooleanExtra("text", false) == true
+            val root = rootInActiveWindow ?: return
+            val pkg = root.packageName?.toString() ?: "?"
+            val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root)) else Detection(pkg, ScreenType.OUTSIDE)
+            val text = "package=$pkg\ndetected=${det.type} viaTab=${det.viaTab} matched=${det.matched}\n\n" +
+                Detector.dump(AccessibilityUiNode(root), includeText = withText)
+            runCatching { File(filesDir, "last_dump.txt").writeText(text) }
+            debug("dump written: ${det.type}")
+        }
+    }
+
     /** Waits [delayMs] so you can switch to Instagram/YouTube, then dumps that screen's node tree. */
     fun captureDump(delayMs: Long, onDone: (String) -> Unit) {
         main.postDelayed({
@@ -332,6 +372,7 @@ class ReelBlockerService : AccessibilityService() {
 
     companion object {
         const val APP_LABEL = "ReelBlocker"
+        const val ACTION_DEBUG_DUMP = "com.reelblocker.DEBUG_DUMP"
         val GUARDED_PACKAGES = setOf(
             "com.android.settings",
             "com.google.android.packageinstaller",

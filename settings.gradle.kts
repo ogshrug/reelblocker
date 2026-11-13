@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ReelBlocker"
 include(":app")
+include(":fakeig")

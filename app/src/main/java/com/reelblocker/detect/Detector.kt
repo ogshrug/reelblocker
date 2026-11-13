@@ -132,15 +132,20 @@ class Detector(val rules: DetectionRules) {
         }
 
         /** Human-readable dump used by the developer screen to discover new ids. */
-        fun dump(root: UiNode, maxNodes: Int = 800): String {
+        fun dump(root: UiNode, maxNodes: Int = 800, includeText: Boolean = true): String {
             val sb = StringBuilder()
             var count = 0
             fun walk(n: UiNode, depth: Int) {
                 if (count++ >= maxNodes) return
                 sb.append("  ".repeat(depth.coerceAtMost(30)))
                 sb.append(n.viewId?.substringAfter(":id/") ?: "-")
-                n.contentDesc?.let { sb.append(" desc=\"").append(it.take(40)).append('"') }
-                n.text?.let { sb.append(" text=\"").append(it.take(40)).append('"') }
+                if (includeText) {
+                    n.contentDesc?.let { sb.append(" desc=\"").append(it.take(40)).append('"') }
+                    n.text?.let { sb.append(" text=\"").append(it.take(40)).append('"') }
+                } else if (n.isSelected) {
+                    // Selected bottom-nav tabs are identified by their label, so keep that one.
+                    n.contentDesc?.let { sb.append(" desc=\"").append(it.take(40)).append('"') }
+                }
                 if (n.isSelected) sb.append(" [SELECTED]")
                 sb.append('\n')
                 for (i in 0 until n.childCount) n.child(i)?.let { walk(it, depth + 1) }
