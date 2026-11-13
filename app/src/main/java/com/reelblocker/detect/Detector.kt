@@ -37,7 +37,17 @@ data class ScreenRule(
     val noneIds: List<String> = emptyList(),
 )
 
-data class DetectionRules(val targetPackages: Set<String>, val rules: List<ScreenRule>) {
+/** Nodes found by view id or by (lowercase) content description. */
+data class NodeRef(val ids: List<String> = emptyList(), val descs: List<String> = emptyList())
+
+data class DetectionRules(
+    val targetPackages: Set<String>,
+    val rules: List<ScreenRule>,
+    /** Per package: the Home tab to tap when leaving a blocked tab. */
+    val escape: Map<String, NodeRef> = emptyMap(),
+    /** Per package: the Reels/Shorts tab buttons to cover while short-form is blocked. */
+    val hideTabs: Map<String, NodeRef> = emptyMap(),
+) {
     companion object {
         fun parse(json: String): DetectionRules {
             val root = JSONObject(json)
@@ -55,7 +65,15 @@ data class DetectionRules(val targetPackages: Set<String>, val rules: List<Scree
                     )
                 }
             }
-            return DetectionRules(pkgs, rules)
+            return DetectionRules(pkgs, rules, root.optJSONObject("escape").refs(), root.optJSONObject("hideTabs").refs())
+        }
+
+        private fun JSONObject?.refs(): Map<String, NodeRef> {
+            if (this == null) return emptyMap()
+            return keys().asSequence().associateWith { k ->
+                val o = getJSONObject(k)
+                NodeRef(o.optJSONArray("ids").strings(), o.optJSONArray("descs").strings().map { it.lowercase() })
+            }
         }
 
         private fun JSONArray?.strings(): List<String> =

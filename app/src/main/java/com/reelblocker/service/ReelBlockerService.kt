@@ -5,6 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -164,9 +167,10 @@ class ReelBlockerService : AccessibilityService() {
     private fun evaluate() {
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
-        if (pkg == packageName) return // our own app and overlays
+        if (pkg == packageName) { overlays.hideCovers(); return } // our own app and overlays
         val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root))
         else Detection(pkg, ScreenType.OUTSIDE)
+        updateTabCovers(root, det)
         onDetection(det)
     }
 
@@ -252,13 +256,16 @@ class ReelBlockerService : AccessibilityService() {
         }
     }
 
-    private fun block(reason: BlockReason) {
+    private fun block(reason: BlockReason, det: Detection? = last) {
         val now = System.currentTimeMillis()
         if (now - lastBackAt < 700) return
         lastBackAt = now
         backsInARow++
-        // Back usually lands on the feed. If something keeps us on short-form, fall back to HOME.
-        performGlobalAction(if (backsInARow > 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
+        // On the Reels/Shorts tab, Back doesn't leave the tab (it exits the app), so tap the app's
+        // Home tab instead. For a reel opened from a DM, Back returns to the chat.
+        val escaped = (det?.viaTab == true || backsInARow > 1) && det != null && tapEscapeTab(det.pkg)
+        if (!escaped) performGlobalAction(if (backsInARow > 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
+        debug("block $reason escapedViaTab=$escaped backsInARow=$backsInARow")
         if (overlays.fullKind == "block") return
         count(blocks = 1)
         val s = settings
@@ -275,6 +282,82 @@ class ReelBlockerService : AccessibilityService() {
         }
         val earn = "Earn a few minutes (${s.challengeKind.title.lowercase()})"
         overlays.showBlock(title, msg, onOk = {}, earnLabel = earn, onEarn = { openChallenge() })
+    }
+
+    /** Is short-form fully off-limits right now (full block, or today's budget used up)? */
+    private fun shortFormBlockedNow(pkg: String): Boolean {
+        val s = settings
+        val now = System.currentTimeMillis()
+        if (s.unlockActive(now)) return false
+        val managed = when (pkg) {
+            "com.instagram.android" -> s.manageReels
+            "com.google.android.youtube" -> s.manageShorts
+            else -> false
+        }
+        if (!managed) return false
+        val budget = s.todayPolicy().budgetMinutes ?: return false
+        return budget == 0 || tracker.shortFormSecondsToday >= budget * 60L
+    }
+
+    /** Covers the Reels/Shorts tab buttons with a patch in the nav bar's colour while they're blocked. */
+    private fun updateTabCovers(root: AccessibilityNodeInfo, det: Detection) {
+        val ref = detector.rules.hideTabs[det.pkg]
+        if (ref == null || !settings.hideTabButtons || det.type == ScreenType.OUTSIDE || !shortFormBlockedNow(det.pkg)) {
+            overlays.hideCovers(); return
+        }
+        val rects = LinkedHashSet<Rect>()
+        fun add(n: AccessibilityNodeInfo) {
+            if (!n.isVisibleToUser) return
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            if (r.width() > 0 && r.height() > 0) rects += r
+        }
+        ref.ids.forEach { id -> root.findAccessibilityNodeInfosByViewId("${det.pkg}:id/$id").forEach(::add) }
+        if (ref.descs.isNotEmpty() && rects.isEmpty()) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+            var seen = 0
+            while (queue.isNotEmpty() && seen++ < 1500) {
+                val n = queue.removeFirst()
+                if (n.contentDescription?.toString()?.trim()?.lowercase() in ref.descs) add(n)
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        if (rects.isEmpty()) { overlays.hideCovers(); return }
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val color = when {
+            !night -> Color.WHITE
+            det.pkg == "com.google.android.youtube" -> Color.parseColor("#0F0F0F")
+            else -> Color.BLACK
+        }
+        overlays.showCovers(rects.toList(), color)
+    }
+
+    /** Clicks the target app's Home tab (from the "escape" rules), or its clickable parent. */
+    private fun tapEscapeTab(pkg: String): Boolean {
+        val esc = detector.rules.escape[pkg] ?: return false
+        val root = rootInActiveWindow ?: return false
+        fun clickUp(n: AccessibilityNodeInfo?): Boolean {
+            var cur = n
+            repeat(4) {
+                val c = cur ?: return false
+                if (c.isClickable) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                cur = c.parent
+            }
+            return false
+        }
+        for (id in esc.ids) {
+            root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").firstOrNull()?.let { if (clickUp(it)) return true }
+        }
+        if (esc.descs.isNotEmpty()) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+            var seen = 0
+            while (queue.isNotEmpty() && seen++ < 1500) {
+                val n = queue.removeFirst()
+                val d = n.contentDescription?.toString()?.trim()?.lowercase()
+                if (d != null && d in esc.descs && clickUp(n)) return true
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
     }
 
     private fun openChallenge() {

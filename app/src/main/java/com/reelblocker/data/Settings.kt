@@ -31,6 +31,8 @@ data class Settings(
     val manageShorts: Boolean = true,
     val blockFeed: Boolean = false,
     val blockExplore: Boolean = false,
+    /** Cover the Reels/Shorts tab buttons while short-form is blocked. */
+    val hideTabButtons: Boolean = true,
 
     val manualAction: ManualAction = ManualAction.BLOCK,
     val manualLimitMinutes: Int = 20,
@@ -111,6 +113,7 @@ class SettingsStore(private val context: Context) {
         val manageShorts = booleanPreferencesKey("manageShorts")
         val blockFeed = booleanPreferencesKey("blockFeed")
         val blockExplore = booleanPreferencesKey("blockExplore")
+        val hideTabButtons = booleanPreferencesKey("hideTabButtons")
         val manualAction = stringPreferencesKey("manualAction")
         val manualLimitMinutes = intPreferencesKey("manualLimitMinutes")
         val manualFrictionSeconds = intPreferencesKey("manualFrictionSeconds")
@@ -164,6 +167,7 @@ class SettingsStore(private val context: Context) {
             manageShorts = this[K.manageShorts] ?: d.manageShorts,
             blockFeed = this[K.blockFeed] ?: d.blockFeed,
             blockExplore = this[K.blockExplore] ?: d.blockExplore,
+            hideTabButtons = this[K.hideTabButtons] ?: d.hideTabButtons,
             manualAction = enumOr(this[K.manualAction], d.manualAction),
             manualLimitMinutes = this[K.manualLimitMinutes] ?: d.manualLimitMinutes,
             manualFrictionSeconds = this[K.manualFrictionSeconds] ?: d.manualFrictionSeconds,
@@ -204,6 +208,7 @@ class SettingsStore(private val context: Context) {
         this[K.manageShorts] = s.manageShorts
         this[K.blockFeed] = s.blockFeed
         this[K.blockExplore] = s.blockExplore
+        this[K.hideTabButtons] = s.hideTabButtons
         this[K.manualAction] = s.manualAction.name
         this[K.manualLimitMinutes] = s.manualLimitMinutes
         this[K.manualFrictionSeconds] = s.manualFrictionSeconds

@@ -1,12 +1,19 @@
 {
-  "version": 1,
-  "targetPackages": ["com.instagram.android", "com.google.android.youtube"],
+  "version": 2,
+  "targetPackages": [
+    "com.instagram.android",
+    "com.google.android.youtube"
+  ],
   "rules": [
     {
       "type": "REELS",
       "package": "com.instagram.android",
-      "tabSelectedIds": ["clips_tab"],
-      "tabSelectedDescs": ["reels"],
+      "tabSelectedIds": [
+        "clips_tab"
+      ],
+      "tabSelectedDescs": [
+        "reels"
+      ],
       "anyIds": [
         "clips_viewer_view_pager",
         "clips_viewer_pager",
@@ -19,7 +26,9 @@
     {
       "type": "SHORTS",
       "package": "com.google.android.youtube",
-      "tabSelectedDescs": ["shorts"],
+      "tabSelectedDescs": [
+        "shorts"
+      ],
       "anyIds": [
         "reel_recycler",
         "reel_player_page_container",
@@ -31,15 +40,59 @@
     {
       "type": "IG_EXPLORE",
       "package": "com.instagram.android",
-      "tabSelectedIds": ["search_tab"],
-      "tabSelectedDescs": ["search and explore"],
-      "noneIds": ["action_bar_search_edit_text_focused", "recent_search_list", "search_results_list"]
+      "tabSelectedIds": [
+        "search_tab"
+      ],
+      "tabSelectedDescs": [
+        "search and explore"
+      ],
+      "noneIds": [
+        "action_bar_search_edit_text_focused",
+        "recent_search_list",
+        "search_results_list"
+      ]
     },
     {
       "type": "IG_FEED",
       "package": "com.instagram.android",
-      "tabSelectedIds": ["feed_tab"],
-      "tabSelectedDescs": ["home"]
+      "tabSelectedIds": [
+        "feed_tab"
+      ],
+      "tabSelectedDescs": [
+        "home"
+      ]
     }
-  ]
+  ],
+  "escape": {
+    "com.instagram.android": {
+      "ids": [
+        "feed_tab"
+      ],
+      "descs": [
+        "home"
+      ]
+    },
+    "com.google.android.youtube": {
+      "ids": [],
+      "descs": [
+        "home"
+      ]
+    }
+  },
+  "hideTabs": {
+    "com.instagram.android": {
+      "ids": [
+        "clips_tab"
+      ],
+      "descs": [
+        "reels"
+      ]
+    },
+    "com.google.android.youtube": {
+      "ids": [],
+      "descs": [
+        "shorts"
+      ]
+    }
+  }
 }

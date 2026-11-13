@@ -167,7 +167,37 @@ class Overlays(private val context: Context) {
         }, 4500)
     }
 
+    // ---- tab covers: patches over the Reels/Shorts tab buttons that also swallow taps ----
+    private val covers = ArrayList<View>()
+
+    fun showCovers(rects: List<android.graphics.Rect>, color: Int) = main.post {
+        while (covers.size > rects.size) runCatching { wm.removeView(covers.removeAt(covers.size - 1)) }
+        rects.forEachIndexed { i, r ->
+            val lp = WindowManager.LayoutParams(
+                r.width(), r.height(),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE,
+            ).apply { gravity = Gravity.TOP or Gravity.START; x = r.left; y = r.top }
+            if (i < covers.size) {
+                covers[i].setBackgroundColor(color)
+                runCatching { wm.updateViewLayout(covers[i], lp) }
+            } else {
+                val v = View(context).apply { setBackgroundColor(color); isClickable = true }
+                if (runCatching { wm.addView(v, lp) }.isSuccess) covers += v
+            }
+        }
+    }
+
+    fun hideCovers() = main.post {
+        covers.forEach { runCatching { wm.removeView(it) } }
+        covers.clear()
+    }
+
     fun hideAll() = main.post {
+        covers.forEach { runCatching { wm.removeView(it) } }
+        covers.clear()
         hideFullNow()
         banner?.let { runCatching { wm.removeView(it) } }
         banner = null

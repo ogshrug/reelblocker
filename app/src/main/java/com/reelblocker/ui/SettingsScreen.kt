@@ -115,6 +115,8 @@ fun SettingsScreen(modifier: Modifier) {
         Section("What to manage") {
             ToggleRow("Instagram Reels", "Reels tab, the reels viewer and scrolling on from a shared reel", s.manageReels, enabled = loosen || !s.manageReels) { v -> set { it.copy(manageReels = v) } }
             ToggleRow("YouTube Shorts", "Shorts tab and the Shorts player", s.manageShorts, enabled = loosen || !s.manageShorts) { v -> set { it.copy(manageShorts = v) } }
+            ToggleRow("Hide the Reels & Shorts buttons", "While they're blocked, the tab buttons are covered so you can't tap them.", s.hideTabButtons,
+                enabled = loosen || !s.hideTabButtons) { v -> set { it.copy(hideTabButtons = v) } }
             ToggleRow("Block Instagram home feed", "Optional. DMs, Stories and search keep working.", s.blockFeed, enabled = loosen || !s.blockFeed) { v -> set { it.copy(blockFeed = v) } }
             ToggleRow("Block Instagram Explore", "Optional. Blocks the explore grid on the search tab.", s.blockExplore, enabled = loosen || !s.blockExplore) { v -> set { it.copy(blockExplore = v) } }
         }
