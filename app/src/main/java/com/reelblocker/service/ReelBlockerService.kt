@@ -306,10 +306,14 @@ class ReelBlockerService : AccessibilityService() {
             overlays.hideCovers(); return
         }
         val rects = LinkedHashSet<Rect>()
+        val dm = resources.displayMetrics
         fun add(n: AccessibilityNodeInfo) {
             if (!n.isVisibleToUser) return
             val r = Rect().also { n.getBoundsInScreen(it) }
-            if (r.width() > 0 && r.height() > 0) rects += r
+            // Only ever cover something shaped like a bottom-nav button: small, and in the bottom 20% of the screen.
+            // Other nodes can share the label (e.g. a "Reels" page or section), and covering those hides the app.
+            val buttonSized = r.width() in 1..(dm.widthPixels * 2 / 5) && r.height() in 1..(dm.heightPixels / 8)
+            if (buttonSized && r.top >= dm.heightPixels * 4 / 5) rects += r
         }
         ref.ids.forEach { id -> root.findAccessibilityNodeInfosByViewId("${det.pkg}:id/$id").forEach(::add) }
         if (ref.descs.isNotEmpty() && rects.isEmpty()) {
