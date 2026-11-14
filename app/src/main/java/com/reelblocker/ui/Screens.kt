@@ -160,6 +160,20 @@ fun HomeScreen(modifier: Modifier) {
             }
         }
 
+        val keep = rememberKeepAlive()
+        if (perms.accessibility && !keep.batteryExempt) {
+            Row(
+                Modifier.fillMaxWidth().border(1.dp, Quiet.Line, RoundedCornerShape(12.dp)).padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Android may close ReelBlocker", fontWeight = FontWeight.SemiBold)
+                    Text("Set battery to unrestricted so blocking keeps running.", fontSize = 14.sp, color = Quiet.Muted)
+                }
+                OutlinedButton({ com.reelblocker.system.Background.requestBatteryExemption(context) }) { Text("Fix", color = Quiet.Text) }
+            }
+        }
+
         if (s.unlockActive(now)) {
             val left = (s.unlockUntilMs - now) / 1000
             Row(

@@ -88,5 +88,7 @@ class ReelBlockerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppGraph.init(this)
+        com.reelblocker.system.Notifier.createChannels(this)
+        com.reelblocker.system.WatchdogWorker.schedule(this)
     }
 }

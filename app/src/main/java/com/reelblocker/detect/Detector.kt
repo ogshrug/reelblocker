@@ -95,6 +95,8 @@ data class Detection(
     /** True when the match came from the bottom-nav tab (user chose the feed), not a shared link. */
     val viaTab: Boolean = false,
     val matched: String? = null,
+    /** An Instagram DM thread is on screen (a reel opened from here counts as "sent to you"). */
+    val inDm: Boolean = false,
 )
 
 /** Everything detection needs from one pass over the tree. */
@@ -118,6 +120,11 @@ class Detector(val rules: DetectionRules) {
     }
 
     fun classify(pkg: String, snap: TreeSnapshot, screenHeight: Int = 0): Detection {
+        val inDm = DM_IDS.any { (snap.idHeights[it] ?: 0) > 0 }
+        return classifyScreen(pkg, snap, screenHeight).copy(inDm = inDm)
+    }
+
+    private fun classifyScreen(pkg: String, snap: TreeSnapshot, screenHeight: Int): Detection {
         for (rule in rules.rules) {
             if (rule.pkg != pkg) continue
             if (rule.noneIds.any { it in snap.ids }) continue
@@ -138,6 +145,9 @@ class Detector(val rules: DetectionRules) {
     }
 
     companion object {
+        /** Ids of an open Instagram DM thread. */
+        val DM_IDS = listOf("thread_view_root", "message_thread_container", "direct_thread_header", "row_thread_composer_edittext")
+
         /** Breadth-first walk, capped so a huge tree can't stall the service. */
         fun snapshot(root: UiNode, maxNodes: Int = 1500): TreeSnapshot {
             val ids = HashSet<String>()

@@ -195,8 +195,12 @@ fun SettingsScreen(modifier: Modifier) {
             Stepper("Post Mode length", s.postModeMinutes, 5..30, step = 5, suffix = " min", canIncrease = loosen) { v -> set { it.copy(postModeMinutes = v) } }
         }
 
+        Section("Keep it running") { KeepRunningSteps() }
+
         // ---------- AI verification ----------
         AiSection(s, loosen)
+
+        RulesSection(s)
 
         // ---------- Developer ----------
         DevSection()
@@ -255,6 +259,35 @@ private fun AiSection(s: Settings, loosen: Boolean) {
             }) { Text("Get key") }
         }
         test?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun RulesSection(s: Settings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var url by remember(s.rulesUrl) { mutableStateOf(s.rulesUrl) }
+    var status by remember { mutableStateOf<String?>(null) }
+    Section("Detection rules") {
+        Text(
+            "Using rules v${com.reelblocker.detect.RulesStore.currentVersion(context)}. If Instagram or YouTube changes and blocking " +
+                "breaks, newer rules can be downloaded from a URL (for example a raw GitHub file). Checked daily.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Rules URL (optional)") }, singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ AppGraph.update { it.copy(rulesUrl = url.trim()) } }) { Text("Save") }
+            OutlinedButton(enabled = url.isNotBlank(), onClick = {
+                status = "Checking…"
+                scope.launch {
+                    val r = com.reelblocker.detect.RulesStore.update(context, url.trim())
+                    status = r.fold({ it }, { "Failed: ${it.message}" })
+                    if (r.getOrNull()?.startsWith("Updated") == true) AppGraph.service?.reloadRules()
+                    AppGraph.update { it.copy(rulesUrl = url.trim(), lastRulesCheckMs = System.currentTimeMillis(), lastRulesResult = status ?: "") }
+                }
+            }) { Text("Check now", color = Quiet.Text) }
+        }
+        (status ?: s.lastRulesResult.takeIf { it.isNotBlank() })?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

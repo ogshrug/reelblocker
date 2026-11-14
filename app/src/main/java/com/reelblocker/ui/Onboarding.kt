@@ -2,6 +2,8 @@ package com.reelblocker.ui
 
 import android.content.Intent
 import android.provider.Settings as AndroidSettings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,20 +64,31 @@ fun OnboardingScreen() {
             Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Step ${step + 1} of 4", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Step ${step + 1} of 5", color = MaterialTheme.colorScheme.onSurfaceVariant)
             when (step) {
                 0 -> {
-                    Text("Take back your scroll.", fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
+                    Text("Block Reels.\nEarn them back.", fontSize = 38.sp, fontWeight = FontWeight.SemiBold, lineHeight = 44.sp, letterSpacing = (-1).sp)
                     Text(
-                        "ReelBlocker removes Instagram Reels and YouTube Shorts and keeps the parts you actually need: " +
-                            "DMs, Stories, search and normal videos.",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        "Instead of cutting you off on day one, it tapers you down: first awareness, then a pause before each " +
-                            "scroll, then a shrinking daily allowance, then a full block.",
+                        "ReelBlocker blocks Instagram Reels and YouTube Shorts. DMs, Stories, search and normal videos keep working.",
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        "Need a few minutes? Do push-ups. Your phone counts them.",
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf(
+                        "Taper down over 2–6 weeks, or block right away",
+                        "Shorts removed from your YouTube feed",
+                        "Strict mode so you can't just switch it off",
+                    ).forEach { line ->
+                        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.padding(end = 12.dp).size(6.dp)
+                                    .background(Quiet.Lime, androidx.compose.foundation.shape.CircleShape)
+                            )
+                            Text(line, fontSize = 15.sp)
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Button({ step = 1 }, Modifier.fillMaxWidth().height(52.dp)) { Text("Get started") }
                 }
@@ -109,6 +122,13 @@ fun OnboardingScreen() {
                     }
                 }
                 2 -> {
+                    Text("Keep it running", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Phones close background apps to save battery. If Android closes ReelBlocker, blocking stops, so allow these.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    KeepRunningSteps()
+                    Button({ step = 3 }, Modifier.fillMaxWidth().height(52.dp)) { Text("Continue") }
+                }
+                3 -> {
                     Text("How much do you scroll now?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text("Usage access lets us estimate your starting point from the last 7 days. It's optional.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -121,7 +141,7 @@ fun OnboardingScreen() {
                     }
                     Text("$baseline min / day", fontSize = 40.sp, fontWeight = FontWeight.Bold)
                     Slider(baseline.toFloat(), { baseline = it.toInt() }, valueRange = 10f..300f, steps = 28)
-                    Button({ step = 3 }, Modifier.fillMaxWidth().height(52.dp)) { Text("Continue") }
+                    Button({ step = 4 }, Modifier.fillMaxWidth().height(52.dp)) { Text("Continue") }
                 }
                 else -> {
                     Text("Pick your plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)

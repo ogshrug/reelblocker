@@ -4,4 +4,6 @@
     <item name="direct_tab" type="id" />
     <item name="clips_viewer_view_pager" type="id" />
     <item name="open_shared_reel" type="id" />
+    <item name="thread_view_root" type="id" />
+    <item name="open_feed_reel" type="id" />
 </resources>

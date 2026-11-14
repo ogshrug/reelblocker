@@ -17,6 +17,7 @@ import com.reelblocker.policy.PlanConfig
 import com.reelblocker.policy.PlanEngine
 import com.reelblocker.policy.SleepSchedule
 import com.reelblocker.policy.Targets
+import com.reelblocker.system.KeyCipher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -74,6 +75,13 @@ data class Settings(
     val aiBaseUrl: String = AiProvider.OPENROUTER.baseUrl,
     val aiModel: String = AiProvider.OPENROUTER.defaultModel,
     val aiApiKey: String = "",
+
+    /** Last day whose morning summary was posted. */
+    val lastSummaryEpochDay: Long = -1,
+    /** Optional URL of a newer detection_rules.json (e.g. a raw GitHub file). */
+    val rulesUrl: String = "",
+    val lastRulesCheckMs: Long = 0,
+    val lastRulesResult: String = "",
 ) {
     val planConfig get() = PlanConfig(baselineMinutes, taperWeeks, maxOptIn)
     val targets get() = Targets(manageReels, manageShorts, blockFeed, blockExplore)
@@ -147,6 +155,10 @@ class SettingsStore(private val context: Context) {
         val aiBaseUrl = stringPreferencesKey("aiBaseUrl")
         val aiModel = stringPreferencesKey("aiModel")
         val aiApiKey = stringPreferencesKey("aiApiKey")
+        val lastSummaryEpochDay = longPreferencesKey("lastSummaryEpochDay")
+        val rulesUrl = stringPreferencesKey("rulesUrl")
+        val lastRulesCheckMs = longPreferencesKey("lastRulesCheckMs")
+        val lastRulesResult = stringPreferencesKey("lastRulesResult")
     }
 
     val data: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -201,7 +213,11 @@ class SettingsStore(private val context: Context) {
             aiProvider = enumOr(this[K.aiProvider], d.aiProvider),
             aiBaseUrl = this[K.aiBaseUrl] ?: d.aiBaseUrl,
             aiModel = this[K.aiModel] ?: d.aiModel,
-            aiApiKey = this[K.aiApiKey] ?: d.aiApiKey,
+            aiApiKey = this[K.aiApiKey]?.let { KeyCipher.decrypt(it) } ?: d.aiApiKey,
+            lastSummaryEpochDay = this[K.lastSummaryEpochDay] ?: d.lastSummaryEpochDay,
+            rulesUrl = this[K.rulesUrl] ?: d.rulesUrl,
+            lastRulesCheckMs = this[K.lastRulesCheckMs] ?: d.lastRulesCheckMs,
+            lastRulesResult = this[K.lastRulesResult] ?: d.lastRulesResult,
         )
     }
 
@@ -243,7 +259,12 @@ class SettingsStore(private val context: Context) {
         this[K.aiProvider] = s.aiProvider.name
         this[K.aiBaseUrl] = s.aiBaseUrl
         this[K.aiModel] = s.aiModel
-        this[K.aiApiKey] = s.aiApiKey
+        // The API key is encrypted with a key held in the Android Keystore.
+        this[K.aiApiKey] = KeyCipher.encrypt(s.aiApiKey)
+        this[K.lastSummaryEpochDay] = s.lastSummaryEpochDay
+        this[K.rulesUrl] = s.rulesUrl
+        this[K.lastRulesCheckMs] = s.lastRulesCheckMs
+        this[K.lastRulesResult] = s.lastRulesResult
     }
 }
 

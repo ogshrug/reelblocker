@@ -38,11 +38,17 @@ class MainActivity : Activity() {
         tabs.forEach { it.isSelected = it.id == id; it.setBackgroundColor(if (it.isSelected) Color.LTGRAY else Color.WHITE) }
         content.removeAllViews()
         when (id) {
-            R.id.feed_tab -> content.addView(TextView(this).apply { text = "HOME FEED"; textSize = 30f })
-            R.id.clips_tab -> content.addView(pager())
-            R.id.direct_tab -> content.addView(Button(this).apply {
-                this.id = R.id.open_shared_reel; text = "Open reel a friend sent"
+            R.id.feed_tab -> content.addView(Button(this).apply {
+                this.id = R.id.open_feed_reel; text = "HOME FEED: open a suggested reel"
                 setOnClickListener { openShared() }
+            })
+            R.id.clips_tab -> content.addView(pager())
+            R.id.direct_tab -> content.addView(android.widget.LinearLayout(this).apply {
+                this.id = R.id.thread_view_root  // looks like an open DM thread
+                addView(Button(this@MainActivity).apply {
+                    this.id = R.id.open_shared_reel; text = "Open reel a friend sent"
+                    setOnClickListener { openShared() }
+                })
             })
         }
     }

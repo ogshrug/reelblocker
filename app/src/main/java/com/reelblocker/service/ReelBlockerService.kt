@@ -74,7 +74,9 @@ class ReelBlockerService : AccessibilityService() {
     // State of the current short-form session.
     private var shortFormSince = 0L
     private var lastShortFormSeen = 0L
+    /** True unless this short-form session started from something sent to you (see onDetection). */
     private var enteredViaTab = false
+    private var lastDmSeenAt = 0L
     private var pagerIndex: Int? = null
     private var scrolledPastFirst = false
     private var frictionPassed = false
@@ -99,8 +101,8 @@ class ReelBlockerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        val json = assets.open("detection_rules.json").bufferedReader().use { it.readText() }
-        detector = Detector(DetectionRules.parse(json))
+        detector = Detector(DetectionRules.parse(com.reelblocker.detect.RulesStore.load(this)))
+        com.reelblocker.system.Notifier.clearServiceOff(this)
         overlays = Overlays(this)
         tracker = UsageTracker(AppGraph.db.stats())
         AppGraph.service = this
@@ -228,11 +230,16 @@ class ReelBlockerService : AccessibilityService() {
         last = det
         if (prev?.type != det.type) debug("screen ${det.type} pkg=${det.pkg} viaTab=${det.viaTab} matched=${det.matched}")
 
+        if (det.inDm) lastDmSeenAt = now
         if (det.type.isShortForm) {
             val fresh = prev?.type?.isShortForm != true && now - lastShortFormSeen > 3_000
             if (fresh) {
                 shortFormSince = now
-                enteredViaTab = det.viaTab
+                // Only a reel someone sent you gets the one free play: opened from an Instagram DM, or from a
+                // link in another app. Reels opened from the feed, Explore or a profile count as browsing.
+                val fromDm = det.pkg == "com.instagram.android" && now - lastDmSeenAt < 5_000
+                val fromOtherApp = prev == null || prev.type == ScreenType.OUTSIDE || prev.pkg != det.pkg
+                enteredViaTab = det.viaTab || !(fromDm || fromOtherApp)
                 pagerIndex = null
                 scrolledPastFirst = false
             } else if (det.viaTab) {
@@ -699,6 +706,12 @@ class ReelBlockerService : AccessibilityService() {
     }
 
     fun previewBlock() = block(BlockReason.FULL_BLOCK)
+
+    /** Swap in newly downloaded detection rules without restarting. */
+    fun reloadRules() = main.post {
+        runCatching { detector = Detector(DetectionRules.parse(com.reelblocker.detect.RulesStore.load(this))) }
+            .onSuccess { debug("rules reloaded: v${com.reelblocker.detect.RulesStore.currentVersion(this)}") }
+    }
 
     companion object {
         const val APP_LABEL = "ReelBlocker"
