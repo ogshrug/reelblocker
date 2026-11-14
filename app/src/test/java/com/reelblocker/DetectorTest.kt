@@ -84,4 +84,15 @@ class DetectorTest {
         val player = N("reel_recycler", pkg = yt).apply { height = 2300 }  // real full-screen player
         assertEquals(ScreenType.SHORTS, detector.classify(yt, root(player, pkg = yt), screenHeight = 2400).type)
     }
+
+    @Test fun instagramOffscreenReelsPageDoesNotCount() {
+        // Swipeable Feed | Reels | DMs: the Reels page sits off-screen with its own "Reels" tab selected.
+        val offscreenReelsTab = N(null, "Reels", true).apply { height = 0 }
+        val offscreenPager = N("clips_viewer_view_pager").apply { height = 0 }
+        val feed = N("sticky_header_list")
+        assertEquals(ScreenType.OTHER_IN_APP, detector.classify(ig, root(feed, offscreenReelsTab, offscreenPager)).type)
+        // Swiped onto the Reels page: now it's visible and does count.
+        val visibleReelsTab = N(null, "Reels", true)
+        assertEquals(ScreenType.REELS, detector.classify(ig, root(visibleReelsTab, N("clips_viewer_view_pager"))).type)
+    }
 }

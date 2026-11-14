@@ -311,7 +311,8 @@ class ReelBlockerService : AccessibilityService() {
         backsInARow++
         // On the Reels/Shorts tab, Back doesn't leave the tab (it exits the app), so tap the app's
         // Home tab instead. For a reel opened from a DM, Back returns to the chat.
-        val escaped = (det?.viaTab == true || backsInARow > 1) && det != null && tapEscapeTab(det.pkg)
+        val escaped = backsInARow <= 3 && (det?.viaTab == true || backsInARow > 1) && det != null && tapEscapeTab(det.pkg)
+        // If repeated attempts haven't got us off the screen, go to the launcher rather than loop.
         if (!escaped) performGlobalAction(if (backsInARow > 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
         debug("block $reason escapedViaTab=$escaped backsInARow=$backsInARow")
         if (overlays.fullKind == "block") return

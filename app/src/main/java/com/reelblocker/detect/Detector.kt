@@ -157,7 +157,9 @@ class Detector(val rules: DetectionRules) {
                     val h = n.visibleHeight
                     if (h > (heights[id] ?: 0)) heights[id] = h else heights.putIfAbsent(id, 0)
                 }
-                if (n.isSelected) {
+                // Off-screen pages (Instagram's swipeable Feed | Reels | DMs) keep their own "selected"
+                // tabs in the tree, so a selected tab only counts if it's actually visible.
+                if (n.isSelected && n.visibleHeight > 0) {
                     if (id != null) selIds += id
                     n.contentDesc?.let { selDescs += it.trim().lowercase() }
                 }
