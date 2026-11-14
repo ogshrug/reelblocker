@@ -67,6 +67,7 @@ import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
 import com.reelblocker.data.AppGraph
 import com.reelblocker.data.ChallengeKind
 import com.reelblocker.data.exercise
+import com.reelblocker.ui.Quiet
 import com.reelblocker.ui.ReelTheme
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -291,16 +292,41 @@ private fun ExerciseCamera(exercise: Exercise, target: Int, onCancel: () -> Unit
             }
         }
 
+        // Counter, top: big rep count, thin lime progress, one short status pill.
         Column(
-            Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color(0xAA000000)).padding(16.dp),
+            Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Quiet.Bg.copy(alpha = 0.92f), Color.Transparent)))
+                .padding(top = 32.dp, bottom = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("$reps / $target", color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Bold)
-            Text(exercise.title, color = Color.White)
-            Text(status, color = Color(0xFFC8F169))
+            Text(
+                status, fontSize = 13.sp, color = Quiet.Text,
+                modifier = Modifier.background(Quiet.Surface.copy(alpha = 0.9f), androidx.compose.foundation.shape.CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("$reps", color = Quiet.Text, fontSize = 76.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-2).sp)
+                Text("  / $target ${exercise.noun}", color = Quiet.Muted, fontSize = 20.sp, modifier = Modifier.padding(bottom = 14.dp))
+            }
+            Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(3.dp).background(Quiet.Line)) {
+                Box(Modifier.fillMaxWidth((reps.toFloat() / target).coerceIn(0f, 1f)).height(3.dp).background(Quiet.Lime))
+            }
         }
-        OutlinedButton(onClick = onCancel, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)) {
-            Text("Cancel", color = Color.White)
+        // Bottom sheet: one instruction and Cancel.
+        Column(
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                .background(Quiet.Surface, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("Prop your phone up side-on so your whole body is in view.", color = Quiet.Text, fontSize = 14.sp)
+            Text("A few photos are checked by AI when you finish.", color = Quiet.Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Text("Cancel", color = Quiet.Text)
+            }
         }
     }
 }

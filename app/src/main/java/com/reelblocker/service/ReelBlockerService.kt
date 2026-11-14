@@ -146,7 +146,10 @@ class ReelBlockerService : AccessibilityService() {
         runCatching { unregisterReceiver(screenOff) }
         runCatching { unregisterReceiver(debugDump) }
         restoreAudio()
-        overlays.hideAll()
+        tracking = false
+        main.removeCallbacksAndMessages(null)
+        // The system can stop the service before onServiceConnected ever ran.
+        if (::overlays.isInitialized) overlays.hideAll()
         scope.cancel()
         super.onDestroy()
     }
@@ -292,7 +295,7 @@ class ReelBlockerService : AccessibilityService() {
                 if (overlays.fullKind != "sleep") {
                     count(blocks = 1)
                     val s = settings.sleep
-                    overlays.showSleep("Instagram and YouTube are locked until ${fmt(s.lockEnd())}.") {}
+                    overlays.showSleep("Instagram and YouTube open again at ${fmt(s.lockEnd())}.") {}
                 }
             }
         }
@@ -320,7 +323,14 @@ class ReelBlockerService : AccessibilityService() {
             else -> "Reels & Shorts are blocked" to "Earn a few minutes with a challenge."
         }
         val earn = "Earn ${s.maxUnlockMinutes} min · ${s.maxUnlockMinutes * s.repsPerMinute} ${s.challengeKind.title.lowercase()}"
-        overlays.showBlock(title, msg, onOk = {}, earnLabel = earn, onEarn = { openChallenge() })
+        scope.launch {
+            val left = (s.dailyUnlockCap - AppGraph.unlocksUsedToday()).coerceAtLeast(0)
+            overlays.showBlock(
+                title, msg, onOk = {},
+                earnLabel = if (left > 0) earn else null, onEarn = { openChallenge() },
+                footer = if (left > 0) "$left of ${s.dailyUnlockCap} unlocks left today" else "No unlocks left today",
+            )
+        }
     }
 
     /** Is short-form fully off-limits right now (full block, or today's budget used up)? */

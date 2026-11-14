@@ -131,7 +131,7 @@ fun SettingsScreen(modifier: Modifier) {
                 Stepper("Taper length", s.taperWeeks, 1..12, suffix = " wk", canDecrease = true, canIncrease = loosen) { v -> set { it.copy(taperWeeks = v) } }
                 Stepper("Starting point", s.baselineMinutes, 10..300, step = 10, suffix = " min", canIncrease = loosen) { v -> set { it.copy(baselineMinutes = v) } }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ManualAction.entries.forEach { a ->
                         val stricter = a.ordinal >= s.manualAction.ordinal
                         FilterChip(s.manualAction == a, { if (loosen || stricter) set { it.copy(manualAction = a) } }, label = { Text(a.title, fontSize = 12.sp) })
@@ -202,7 +202,7 @@ private fun AiSection(s: Settings, loosen: Boolean) {
                 "OpenRouter's \":free\" vision models cost nothing; you just need a free API key.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AiProvider.entries.forEach { p ->
                 FilterChip(s.aiProvider == p, {
                     AppGraph.update { it.copy(aiProvider = p, aiBaseUrl = p.baseUrl.ifBlank { it.aiBaseUrl }, aiModel = p.defaultModel.ifBlank { it.aiModel }) }

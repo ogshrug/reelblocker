@@ -7,12 +7,15 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Route
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -61,10 +64,10 @@ fun rememberPerms(context: Context): Perms {
 }
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Filled.Home),
-    PLAN("Plan", Icons.Filled.Route),
-    STATS("Stats", Icons.Filled.BarChart),
-    SETTINGS("Settings", Icons.Filled.Settings),
+    HOME("Home", Icons.Outlined.Home),
+    PLAN("Plan", Icons.Outlined.Route),
+    STATS("Stats", Icons.Outlined.BarChart),
+    SETTINGS("Settings", Icons.Outlined.Settings),
 }
 
 @Composable
@@ -79,13 +82,22 @@ private fun App() {
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Scaffold(
+        containerColor = Quiet.Bg,
         bottomBar = {
-            NavigationBar {
-                Tab.entries.forEachIndexed { i, t ->
-                    NavigationBarItem(
-                        selected = tab == i, onClick = { tab = i },
-                        icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label) },
-                    )
+            Column {
+                androidx.compose.material3.HorizontalDivider(color = Quiet.Line)
+                NavigationBar(containerColor = Quiet.Bg, tonalElevation = 0.dp) {
+                    Tab.entries.forEachIndexed { i, t ->
+                        NavigationBarItem(
+                            selected = tab == i, onClick = { tab = i },
+                            icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label) },
+                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                selectedIconColor = Quiet.Lime, selectedTextColor = Quiet.Lime,
+                                unselectedIconColor = Quiet.Muted, unselectedTextColor = Quiet.Muted,
+                                indicatorColor = Color.Transparent,
+                            ),
+                        )
+                    }
                 }
             }
         },
