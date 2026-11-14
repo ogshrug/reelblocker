@@ -19,6 +19,8 @@ private class N(
 ) : UiNode {
     override val viewId = id?.let { "$pkg:id/$it" }
     override val text: String? = null
+    var height: Int = 2000
+    override val visibleHeight: Int get() = height
     override val childCount get() = kids.size
     override fun child(i: Int): UiNode = kids[i]
 }
@@ -72,5 +74,14 @@ class DetectorTest {
 
     @Test fun otherAppsAreOutside() {
         assertEquals(ScreenType.OUTSIDE, detector.classify("com.whatsapp", N("clips_viewer_view_pager")).type)
+    }
+
+    @Test fun youtubeHomeShelfAndHiddenPlayerAreNotShorts() {
+        val shelf = N("reel_recycler", pkg = yt).apply { height = 600 }   // Shorts shelf on Home: short strip
+        assertEquals(ScreenType.OTHER_IN_APP, detector.classify(yt, root(shelf, pkg = yt), screenHeight = 2400).type)
+        val hidden = N("reel_player_page_container", pkg = yt).apply { height = 0 } // kept alive off-screen
+        assertEquals(ScreenType.OTHER_IN_APP, detector.classify(yt, root(hidden, pkg = yt), screenHeight = 2400).type)
+        val player = N("reel_recycler", pkg = yt).apply { height = 2300 }  // real full-screen player
+        assertEquals(ScreenType.SHORTS, detector.classify(yt, root(player, pkg = yt), screenHeight = 2400).type)
     }
 }

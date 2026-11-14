@@ -20,6 +20,8 @@ interface UiNode {
     val contentDesc: String?
     val text: String?
     val isSelected: Boolean
+    /** On-screen height in px, or 0 if the node isn't visible to the user. */
+    val visibleHeight: Int
     val childCount: Int
     fun child(i: Int): UiNode?
 }
@@ -35,6 +37,11 @@ data class ScreenRule(
     val tabSelectedDescs: List<String> = emptyList(),
     /** Never matches while any of these ids is on screen. */
     val noneIds: List<String> = emptyList(),
+    /**
+     * An anyIds match only counts if that node is visible and at least this fraction of the screen tall.
+     * YouTube reuses Shorts ids for the home-feed shelf and keeps a hidden player around; the real player is full-screen.
+     */
+    val minHeightFraction: Double = 0.0,
 )
 
 /** Nodes found by view id or by (lowercase) content description. */
@@ -62,6 +69,7 @@ data class DetectionRules(
                         tabSelectedIds = o.optJSONArray("tabSelectedIds").strings(),
                         tabSelectedDescs = o.optJSONArray("tabSelectedDescs").strings().map { it.lowercase() },
                         noneIds = o.optJSONArray("noneIds").strings(),
+                        minHeightFraction = o.optDouble("minHeightFraction", 0.0),
                     )
                 }
             }
@@ -92,6 +100,8 @@ data class Detection(
 /** Everything detection needs from one pass over the tree. */
 data class TreeSnapshot(
     val ids: Set<String>,
+    /** Tallest visible height seen for each id. */
+    val idHeights: Map<String, Int> = emptyMap(),
     val selectedIds: Set<String>,
     val selectedDescs: Set<String>,
     val texts: List<String>,
@@ -101,12 +111,13 @@ class Detector(val rules: DetectionRules) {
 
     fun isTarget(pkg: String?) = pkg != null && pkg in rules.targetPackages
 
-    fun classify(pkg: String, root: UiNode): Detection {
+    /** [screenHeight] 0 skips height checks (unit tests without real bounds). */
+    fun classify(pkg: String, root: UiNode, screenHeight: Int = 0): Detection {
         if (!isTarget(pkg)) return Detection(pkg, ScreenType.OUTSIDE)
-        return classify(pkg, snapshot(root))
+        return classify(pkg, snapshot(root), screenHeight)
     }
 
-    fun classify(pkg: String, snap: TreeSnapshot): Detection {
+    fun classify(pkg: String, snap: TreeSnapshot, screenHeight: Int = 0): Detection {
         for (rule in rules.rules) {
             if (rule.pkg != pkg) continue
             if (rule.noneIds.any { it in snap.ids }) continue
@@ -116,7 +127,10 @@ class Detector(val rules: DetectionRules) {
             rule.tabSelectedDescs.firstOrNull { it in snap.selectedDescs }?.let {
                 return Detection(pkg, rule.type, viaTab = true, matched = "tabdesc:$it")
             }
-            rule.anyIds.firstOrNull { it in snap.ids }?.let {
+            rule.anyIds.firstOrNull { id ->
+                val h = snap.idHeights[id] ?: return@firstOrNull false
+                h > 0 && (rule.minHeightFraction <= 0.0 || screenHeight <= 0 || h >= screenHeight * rule.minHeightFraction)
+            }?.let {
                 return Detection(pkg, rule.type, viaTab = false, matched = "id:$it")
             }
         }
@@ -127,6 +141,7 @@ class Detector(val rules: DetectionRules) {
         /** Breadth-first walk, capped so a huge tree can't stall the service. */
         fun snapshot(root: UiNode, maxNodes: Int = 1500): TreeSnapshot {
             val ids = HashSet<String>()
+            val heights = HashMap<String, Int>()
             val selIds = HashSet<String>()
             val selDescs = HashSet<String>()
             val texts = ArrayList<String>()
@@ -137,7 +152,11 @@ class Detector(val rules: DetectionRules) {
                 val n = queue.removeFirst()
                 seen++
                 val id = n.viewId?.substringAfter(":id/")
-                if (id != null) ids += id
+                if (id != null) {
+                    ids += id
+                    val h = n.visibleHeight
+                    if (h > (heights[id] ?: 0)) heights[id] = h else heights.putIfAbsent(id, 0)
+                }
                 if (n.isSelected) {
                     if (id != null) selIds += id
                     n.contentDesc?.let { selDescs += it.trim().lowercase() }
@@ -146,7 +165,7 @@ class Detector(val rules: DetectionRules) {
                 n.contentDesc?.let { if (texts.size < 200) texts += it }
                 for (i in 0 until n.childCount) n.child(i)?.let { queue.add(it) }
             }
-            return TreeSnapshot(ids, selIds, selDescs, texts)
+            return TreeSnapshot(ids, heights, selIds, selDescs, texts)
         }
 
         /** Human-readable dump used by the developer screen to discover new ids. */

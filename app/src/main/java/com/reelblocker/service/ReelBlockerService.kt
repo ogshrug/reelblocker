@@ -50,6 +50,8 @@ class AccessibilityUiNode(private val n: AccessibilityNodeInfo) : UiNode {
     override val contentDesc: String? get() = n.contentDescription?.toString()
     override val text: String? get() = n.text?.toString()
     override val isSelected: Boolean get() = n.isSelected
+    override val visibleHeight: Int
+        get() = if (!n.isVisibleToUser) 0 else android.graphics.Rect().also { n.getBoundsInScreen(it) }.height().coerceAtLeast(0)
     override val childCount: Int get() = n.childCount
     override fun child(i: Int): UiNode? = n.getChild(i)?.let { AccessibilityUiNode(it) }
 }
@@ -213,9 +215,10 @@ class ReelBlockerService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
         if (pkg == packageName) { stopCoverTracking(); return } // our own app and overlays
-        val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root))
+        val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root), realScreen().height())
         else Detection(pkg, ScreenType.OUTSIDE)
         if (det.type == ScreenType.OUTSIDE) stopCoverTracking() else updateTabCovers(root, det)
+        if (det.pkg == YOUTUBE && det.type == ScreenType.OTHER_IN_APP) removeFeedShorts(root)
         onDetection(det)
     }
 
@@ -490,6 +493,81 @@ class ReelBlockerService : AccessibilityService() {
         })
     }
 
+    // ---- removing Shorts tiles from YouTube's feed, using YouTube's own "Show fewer Shorts" ----
+    private var feedMenuOpenedAt = 0L
+    private var feedNextTryAt = 0L
+    private var feedRemoved = 0
+
+    /**
+     * Two steps, one per evaluation: open the ⋮ menu of a visible "… - play Short" tile, then press
+     * "Show fewer Shorts" in it. Anything unexpected closes the menu and backs off; it never presses
+     * any other menu item and never touches long-form videos (theirs are labelled "Action menu for …").
+     */
+    private fun removeFeedShorts(root: AccessibilityNodeInfo) {
+        if (!settings.removeFeedShorts || !settings.manageShorts || settings.unlockActive(System.currentTimeMillis())) return
+        val now = System.currentTimeMillis()
+
+        if (feedMenuOpenedAt > 0) {
+            val item = root.findAccessibilityNodeInfosByText(FEWER_SHORTS)
+                .firstOrNull { it.text?.toString()?.trim().equals(FEWER_SHORTS, ignoreCase = true) && it.isVisibleToUser }
+            when {
+                item != null -> {
+                    clickNodeOrParent(item)
+                    feedMenuOpenedAt = 0
+                    feedNextTryAt = now + 800
+                    feedRemoved++
+                    debug("feed Short removed (#$feedRemoved)")
+                }
+                now - feedMenuOpenedAt > 2500 -> {
+                    // The menu that opened isn't the one we expected: close it and leave the feed alone for a while.
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    feedMenuOpenedAt = 0
+                    feedNextTryAt = now + 30_000
+                    debug("feed Short menu had no '$FEWER_SHORTS'; backing off")
+                }
+            }
+            return
+        }
+        if (now < feedNextTryAt) return
+
+        val screenH = realScreen().height()
+        val tile = root.findAccessibilityNodeInfosByText(PLAY_SHORT).firstOrNull { n ->
+            val d = n.contentDescription?.toString() ?: return@firstOrNull false
+            if (!d.trim().endsWith(PLAY_SHORT, ignoreCase = true) || !n.isVisibleToUser) return@firstOrNull false
+            val r = Rect().also { n.getBoundsInScreen(it) }
+            // Fully on screen and above the bottom bar, so the menu we open is the one we mean.
+            r.top >= 0 && r.bottom <= screenH * 85 / 100 && r.height() > 0
+        } ?: return
+        val menu = findDescendant(tile) { it.contentDescription?.toString() == MORE_ACTIONS } ?: return
+        if (clickNodeOrParent(menu)) {
+            feedMenuOpenedAt = now
+            scheduleEval(350) // look for the menu item shortly
+        } else {
+            feedNextTryAt = now + 5_000
+        }
+    }
+
+    private fun findDescendant(root: AccessibilityNodeInfo, max: Int = 200, pred: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val q = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        while (q.isNotEmpty() && seen++ < max) {
+            val n = q.removeFirst()
+            if (pred(n)) return n
+            for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
+        }
+        return null
+    }
+
+    private fun clickNodeOrParent(n: AccessibilityNodeInfo?): Boolean {
+        var cur = n
+        repeat(4) {
+            val c = cur ?: return false
+            if (c.isClickable) return c.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            cur = c.parent
+        }
+        return false
+    }
+
     /** Clicks the target app's Home tab (from the "escape" rules), or its clickable parent. */
     private fun tapEscapeTab(pkg: String): Boolean {
         val esc = detector.rules.escape[pkg] ?: return false
@@ -594,7 +672,7 @@ class ReelBlockerService : AccessibilityService() {
             val withText = i?.getBooleanExtra("text", false) == true
             val root = rootInActiveWindow ?: return
             val pkg = root.packageName?.toString() ?: "?"
-            val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root)) else Detection(pkg, ScreenType.OUTSIDE)
+            val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root), realScreen().height()) else Detection(pkg, ScreenType.OUTSIDE)
             val text = "package=$pkg\ndetected=${det.type} viaTab=${det.viaTab} matched=${det.matched}\n\n" +
                 Detector.dump(AccessibilityUiNode(root), includeText = withText)
             runCatching { File(filesDir, "last_dump.txt").writeText(text) }
@@ -608,7 +686,7 @@ class ReelBlockerService : AccessibilityService() {
             val root = rootInActiveWindow
             val text = if (root == null) "No active window." else {
                 val pkg = root.packageName?.toString() ?: "?"
-                val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root)) else Detection(pkg, ScreenType.OUTSIDE)
+                val det = if (detector.isTarget(pkg)) detector.classify(pkg, AccessibilityUiNode(root), realScreen().height()) else Detection(pkg, ScreenType.OUTSIDE)
                 "package=$pkg\ndetected=${det.type} viaTab=${det.viaTab} matched=${det.matched}\n\n" +
                     Detector.dump(AccessibilityUiNode(root))
             }
@@ -623,6 +701,10 @@ class ReelBlockerService : AccessibilityService() {
 
     companion object {
         const val APP_LABEL = "ReelBlocker"
+        const val YOUTUBE = "com.google.android.youtube"
+        const val PLAY_SHORT = "play Short"
+        const val MORE_ACTIONS = "More actions"
+        const val FEWER_SHORTS = "Show fewer Shorts"
         const val ACTION_DEBUG_DUMP = "com.reelblocker.DEBUG_DUMP"
         val GUARDED_PACKAGES = setOf(
             "com.android.settings",

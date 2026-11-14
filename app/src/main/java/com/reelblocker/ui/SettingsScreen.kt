@@ -56,7 +56,23 @@ fun ToggleRow(title: String, subtitle: String?, checked: Boolean, enabled: Boole
             Text(title, fontWeight = FontWeight.Medium)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Switch(checked, onChange, enabled = enabled)
+        Switch(
+            checked, onChange, enabled = enabled,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = Quiet.Bg,
+                checkedTrackColor = Quiet.Lime,
+                checkedBorderColor = Quiet.Lime,
+                uncheckedThumbColor = Quiet.Muted,
+                uncheckedTrackColor = Quiet.Bg,
+                uncheckedBorderColor = androidx.compose.ui.graphics.Color(0xFF3A3D44),
+                disabledCheckedThumbColor = Quiet.Bg,
+                disabledCheckedTrackColor = Quiet.Lime.copy(alpha = 0.35f),
+                disabledCheckedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                disabledUncheckedThumbColor = Quiet.Faint,
+                disabledUncheckedTrackColor = Quiet.Bg,
+                disabledUncheckedBorderColor = Quiet.Line,
+            ),
+        )
     }
 }
 
@@ -117,6 +133,8 @@ fun SettingsScreen(modifier: Modifier) {
             ToggleRow("YouTube Shorts", "Shorts tab and the Shorts player", s.manageShorts, enabled = loosen || !s.manageShorts) { v -> set { it.copy(manageShorts = v) } }
             ToggleRow("Hide the Reels & Shorts buttons", "While they're blocked, the tab buttons are covered so you can't tap them.", s.hideTabButtons,
                 enabled = loosen || !s.hideTabButtons) { v -> set { it.copy(hideTabButtons = v) } }
+            ToggleRow("Remove Shorts from YouTube's feed", "Presses YouTube's own \"Show fewer Shorts\" on any Short tile that appears.",
+                s.removeFeedShorts, enabled = loosen || !s.removeFeedShorts) { v -> set { it.copy(removeFeedShorts = v) } }
             ToggleRow("Block Instagram home feed", "Optional. DMs, Stories and search keep working.", s.blockFeed, enabled = loosen || !s.blockFeed) { v -> set { it.copy(blockFeed = v) } }
             ToggleRow("Block Instagram Explore", "Optional. Blocks the explore grid on the search tab.", s.blockExplore, enabled = loosen || !s.blockExplore) { v -> set { it.copy(blockExplore = v) } }
         }

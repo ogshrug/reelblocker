@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "targetPackages": [
     "com.instagram.android",
     "com.google.android.youtube"
@@ -30,12 +30,11 @@
         "shorts"
       ],
       "anyIds": [
-        "reel_recycler",
         "reel_player_page_container",
         "reel_watch_player",
-        "reel_progress_bar",
-        "reel_time_bar"
-      ]
+        "reel_recycler"
+      ],
+      "minHeightFraction": 0.5
     },
     {
       "type": "IG_EXPLORE",
